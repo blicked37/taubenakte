@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '4 (13.12.2026)';
+const VERSION = '5 (13.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -130,9 +130,28 @@ function renderList() {
 }
 for (const id of ['caseList', 'recent']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openCase(b.dataset.open); });
 const urls = new Map();
+function coverOf(c, photos) { return photos.find(p => p.id === c.cover) || photos[0] || null; }
+let coverNext = false;
+async function openCoverSheet(c) {
+  const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
+  if (!photos.length) { coverNext = true; $('photoIn').click(); return; }
+  const cur = coverOf(c, photos);
+  const sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'coverSheet';
+  sh.innerHTML = `<div class="sheetbox" role="dialog" aria-label="Profilbild wählen"><h3>Profilbild wählen</h3>
+    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-pick="${esc(p.id)}" class="${cur?.id === p.id ? 'picked' : ''}"><figcaption>${esc(fmtD(p.date))}${cur?.id === p.id ? ' · aktuell' : ''}</figcaption></figure>`).join('')}</div>
+    <div class="row" style="margin-top:12px"><button class="acc" id="coverNew">📷 Neues Foto aufnehmen</button><button id="coverClose">Abbrechen</button></div></div>`;
+  document.body.appendChild(sh);
+  const close = () => sh.remove();
+  sh.addEventListener('click', async e => {
+    if (e.target === sh || e.target.id === 'coverClose') return close();
+    if (e.target.id === 'coverNew') { close(); coverNext = true; $('photoIn').click(); return; }
+    const id = e.target.dataset.pick; if (!id) return;
+    c.cover = id; await saveCase(c); await load(); close(); renderCase(c); toast('Profilbild geändert.');
+  });
+}
 async function thumbs(root) {
   for (const el of root.querySelectorAll('[data-thumb]')) {
-    const ph = (await photosOf(el.dataset.thumb)).sort((a, b) => a.created - b.created)[0];
+    const ph = coverOf(CASES.find(x => x.id === el.dataset.thumb) || {}, (await photosOf(el.dataset.thumb)).sort((a, b) => a.created - b.created));
     if (ph) { el.style.backgroundImage = `url(${blobUrl(ph)})`; el.textContent = ''; }
   }
 }
@@ -194,6 +213,7 @@ function secHint(c, k, ws, photos) {
 async function renderCase(c) {
   curCase = c;
   const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
+  const cover = coverOf(c, photos);
   const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d) || (a.t || '').localeCompare(b.t || ''));
   const map = c.foundLat != null ? `https://www.openstreetmap.org/?mlat=${c.foundLat}&mlon=${c.foundLon}#map=17/${c.foundLat}/${c.foundLon}` : '';
   const SECS = {
@@ -241,7 +261,7 @@ async function renderCase(c) {
   </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>`,
     fotos: `  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
     <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen / auswählen</button></div>
-    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button></figure>`).join('')}</div></details>`,
+    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button><button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
     status: `  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
     ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>`,
@@ -252,7 +272,7 @@ async function renderCase(c) {
   };
   $('pg-akte').innerHTML = `
   <div class="box" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center">
-    <div class="case" style="all:unset"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${photos[0] ? `background-image:url(${blobUrl(photos[0])})` : ''}">${photos[0] ? '' : '🕊'}</span></div>
+    <button id="coverBtn" class="coverbtn" aria-label="Profilbild wählen"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${cover ? `background-image:url(${blobUrl(cover)})` : ''}">${cover ? '' : '🕊'}</span><span class="coveredit" aria-hidden="true">✎</span></button>
     <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
       <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
   </div>
@@ -360,6 +380,8 @@ $('pg-akte').addEventListener('click', async e => {
   }
   if (t.dataset.dl) { if (!confirmTwice(t)) return; c.log = c.log.filter(l => l.id !== t.dataset.dl); await saveCase(c); await load(); renderCase(c); return; }
   if (id === 'pAdd') { $('photoIn').click(); return; }
+  if (t.closest('#coverBtn')) { openCoverSheet(c); return; }
+  if (t.dataset.cover) { c.cover = t.dataset.cover; await saveCase(c); await load(); renderCase(c); toast('Profilbild geändert.'); return; }
   if (t.dataset.dp) { if (!confirmTwice(t)) return; await delPhoto(t.dataset.dp); renderCase(c); return; }
   if (t.dataset.zoom) { $('zoomImg').src = t.src; $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
   if (id === 'exPrint') return exportCase(c, 'print');
@@ -388,10 +410,11 @@ $('photoIn').addEventListener('change', async e => {
       cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
       cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
       const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .82));
-      await savePhoto({ id: uid(), caseId: c.id, date: today(), created: Date.now(), blob });
+      const pid = uid(); await savePhoto({ id: pid, caseId: c.id, date: today(), created: Date.now(), blob });
+      if (coverNext) { c.cover = pid; coverNext = false; }
     } catch { toast('Ein Foto konnte nicht gelesen werden.'); }
   }
-  e.target.value = ''; await saveCase(c); await load(); renderCase(c); toast('Foto gespeichert.');
+  coverNext = false; e.target.value = ''; await saveCase(c); await load(); renderCase(c); toast('Foto gespeichert.');
 });
 
 /* ================= Fallakte exportieren ================= */

@@ -1,6 +1,6 @@
 // Offline-Speicher der Taubenakte (eigener Bereich, unabhängig vom Kartenscanner)
-const V = 'ta-v8';
-const FILES = ['./', 'index.html', 'app.js?v=7', 'presets.js?v=3', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/marker-icon.png', 'vendor/leaflet/images/marker-icon-2x.png', 'vendor/leaflet/images/marker-shadow.png', 'manifest.webmanifest?v=3', 'icons/taube-192.png', 'icons/taube-512.png'];
+const V = 'ta-v9';
+const FILES = ['./', 'index.html', 'app.js?v=8', 'presets.js?v=3', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/leaflet/images/marker-icon.png', 'vendor/leaflet/images/marker-icon-2x.png', 'vendor/leaflet/images/marker-shadow.png', 'manifest.webmanifest?v=3', 'icons/taube-192.png', 'icons/taube-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('ta-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

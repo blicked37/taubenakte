@@ -6,11 +6,13 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '7 (19.12.2026)';
+const VERSION = '7.1 (19.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben', euthanasiert: 'Euthanasiert' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
 const SEX = ['unbekannt', 'Täuber', 'Täubin'];
+const SPECIES = ['Stadttaube', 'Ringeltaube', 'Türkentaube', 'Brieftaube', 'Rassetaube', 'Sonstige'];
+const speciesOf = c => c.species === 'Sonstige' ? (c.speciesOther ? c.speciesOther : 'Sonstige') : (c.species || '');
 const AGE = ['unbekannt', 'Nestling', 'Ästling/Jungtaube', 'erwachsen'];
 
 /* ================= Speicher (IndexedDB) ================= */
@@ -187,13 +189,13 @@ function caseRow(c) {
   const a = ampelOf(c);
   return `<button class="case${a.k ? ' amp' : ''}" data-open="${esc(c.id)}" style="${a.k ? '--ac:' + AMPEL[a.k].c : ''}"><span class="ph" data-thumb="${esc(c.id)}">🕊</span>
     <span><b>${esc(c.name || 'ohne Namen')}</b> <span class="muted">${esc(c.nr)}</span>
-      <small>${esc(fmtD(c.admitted))}${c.foundPlace ? ' · ' + esc(c.foundPlace) : ''}</small>
+      <small>${esc([fmtD(c.admitted), speciesOf(c), c.foundPlace].filter(Boolean).join(' · '))}</small>
       <small>${esc((c.findings || []).slice(0, 3).join(', ') || c.findingsText || '')}${last ? ' · ' + esc(last.g) + ' g' : ''}</small></span>
     <span style="display:grid;gap:4px;justify-items:end"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status] || c.status)}</span>${due ? '<span class="badge due">Medis offen</span>' : ''}${a.needVet ? '<span class="badge vet">Tierarzt!</span>' : a.k === 'gelb' && a.active && !a.decided ? `<span class="badge obs">Tag ${a.dayN}/${a.days}</span>` : ''}</span></button>`;
 }
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
-  let list = CASES.filter(c => (!statusFilter || c.status === statusFilter) && (!q || [c.name, c.nr, c.ring, c.foundPlace, c.findingsText, (c.findings || []).join(' '), c.color, c.finder?.name].join(' ').toLowerCase().includes(q)));
+  let list = CASES.filter(c => (!statusFilter || c.status === statusFilter) && (!q || [c.name, c.nr, speciesOf(c), c.ring, c.foundPlace, c.findingsText, (c.findings || []).join(' '), c.color, c.finder?.name].join(' ').toLowerCase().includes(q)));
   const so = $('sortF').value;
   list.sort(so === 'old' ? (a, b) => (a.admitted || '').localeCompare(b.admitted || '') : so === 'name' ? (a, b) => (a.name || '').localeCompare(b.name || '', 'de') : so === 'nr' ? (a, b) => a.nr.localeCompare(b.nr, 'de', { numeric: true }) : (a, b) => (b.admitted || '').localeCompare(a.admitted || '') || b.created - a.created);
   $('cnt').textContent = list.length + ' Akte' + (list.length === 1 ? '' : 'n');
@@ -278,7 +280,7 @@ function secO(c, k) { const st = secState[c.id]?.[k]; const open = st ?? (c.id =
 function secHint(c, k, ws, photos) {
   const sex = c.sex && c.sex !== 'unbekannt' ? c.sex : '';
   switch (k) {
-    case 'taube': return [c.ring, sex, c.color].filter(Boolean).join(' · ');
+    case 'taube': return [speciesOf(c), c.ring, sex, c.color].filter(Boolean).join(' · ');
     case 'fund': return [fmtD(c.admitted), c.foundPlace].filter(Boolean).join(' · ');
     case 'finder': return c.finder?.name || '';
     case 'befund': return (c.findings || []).join(', ') || c.vet?.diagnosis || '';
@@ -330,7 +332,11 @@ async function renderCase(c) {
     <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
       ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
       ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></details>`,
-    taube: `  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary><div class="grid2">
+    taube: `  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary>
+    <div class="flabel muted" style="font-size:13px;margin-bottom:6px">Art</div>
+    <div class="chips" id="species">${SPECIES.map(s => `<label><input type="radio" name="species" value="${esc(s)}" ${c.species === s ? 'checked' : ''}>${esc(s)}</label>`).join('')}</div>
+    ${c.species === 'Sonstige' ? `<div class="grid2" style="margin-top:8px">${inp('speciesOther', 'Welche Art?', 'text', ' class="wide"')}</div>` : ''}
+    <div class="grid2" style="margin-top:12px">
     ${inp('name', 'Name / Rufname')}${inp('nr', 'Fallnummer')}
     ${inp('ring', 'Ringnummer')}${inp('color', 'Farbe / Merkmale')}
     ${sel('sex', 'Geschlecht', SEX.map(x => [x, x]))}${sel('age', 'Alter', AGE.map(x => [x, x]))}
@@ -410,6 +416,7 @@ $('pg-akte').addEventListener('input', e => {
 $('pg-akte').addEventListener('change', async e => {
   const t = e.target, c = curCase; if (!c) return;
   if (t.dataset.f === 'status') { if (t.value !== 'pflege' && !c.outDate) c.outDate = today(); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.name === 'species') { c.species = t.value; await saveCase(c); await load(); renderCase(c); return; }
   if (t.closest('#chips')) { c.findings = [...$('chips').querySelectorAll('input:checked')].map(x => x.value); syncAmpel(c); await saveCase(c); await load(); refreshAmpel(c); return; }
   if (t.id === 'ampSel') { const old = c.ampel || ampelAuto(c).k; c.ampel = t.value; const now = c.ampel || ampelAuto(c).k; if (now !== old) { c.log = c.log || []; c.log.push({ id: uid(), d: today(), t: 'Ampel auf ' + (now ? AMPEL[now].n : 'keine Farbe') + ' gesetzt' + (c.ampel ? '' : ' (automatisch)') + '.', created: Date.now() }); } syncAmpel(c); await saveCase(c); await load(); renderCase(c); return; }
   if (t.id === 'ampDays') { c.ampelTage = parseInt(t.value, 10) || ''; await saveCase(c); await load(); refreshAmpel(c); return; }
@@ -661,7 +668,7 @@ table{border-collapse:collapse;width:100%}th{text-align:left;width:34%;color:#5f
 .vids{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.vids figure{margin:0}.vids video{width:100%;border-radius:6px;background:#000}.vids figcaption{font-size:11px;color:#5f6b7b}.pnote{font-size:11px;color:#8a95a3}@media print{.vids{display:none}}
 .foot{margin-top:28px;color:#8a95a3;font-size:11px;border-top:1px solid #e1e5eb;padding-top:6px}@media print{body{margin:0}h2{break-after:avoid}.imgs{break-inside:avoid}}</style></head><body>
 <div class="head"><div><h1>Fallakte ${esc(c.nr)}${c.name ? ' – ' + esc(c.name) : ''}</h1><span class="st">${esc(STATUS[c.status])}</span></div><div class="org">${esc(org)}<br>erstellt ${new Date().toLocaleDateString('de-DE')}</div></div>
-<h2>Taube</h2><table>${row('Name', c.name)}${row('Fallnummer', c.nr)}${row('Ringnummer', c.ring)}${row('Geschlecht', c.sex !== 'unbekannt' ? c.sex : '')}${row('Alter', c.age !== 'unbekannt' ? c.age : '')}${row('Farbe / Merkmale', c.color)}</table>
+<h2>Taube</h2><table>${row('Name', c.name)}${row('Art', speciesOf(c))}${row('Fallnummer', c.nr)}${row('Ringnummer', c.ring)}${row('Geschlecht', c.sex !== 'unbekannt' ? c.sex : '')}${row('Alter', c.age !== 'unbekannt' ? c.age : '')}${row('Farbe / Merkmale', c.color)}</table>
 <h2>Fund</h2><table>${row('Aufgenommen', fmtD(c.admitted) + (c.admittedTime ? ', ' + c.admittedTime + ' Uhr' : ''))}${row('Fundort', c.foundPlace)}${c.foundLat != null ? row('Koordinaten', c.foundLat + ', ' + c.foundLon) : ''}${row('Fundumstände', c.foundCircumstances)}</table>
 ${withFinder && (c.finder?.name || c.finder?.phone || c.finder?.mail) ? `<h2>Finder / Abgabe durch</h2><table>${row('Name', c.finder.name)}${row('Telefon', c.finder.phone)}${row('E-Mail', c.finder.mail)}${row('Notiz', c.finder.note)}</table>` : ''}
 <h2>Befund</h2><table>${(() => { const a = ampelOf(c); return a.k ? row('Ampel', AMPEL[a.k].n + ' – ' + AMPEL[a.k].d + (a.k === 'gelb' ? ' Beobachtung ' + a.days + ' Tage ab ' + fmtD(a.start) + '.' : '')) : ''; })()}${row('Tierarzt-Entscheidung', c.vetDecision ? [fmtD(c.vetDecision.date), c.vetDecision.text].filter(Boolean).join(': ') : '')}${row('Befund bei Aufnahme', (c.findings || []).join(', '))}${row('Beschreibung', c.findingsText)}${row('Tierarzt', c.vet?.name)}${row('Tierarzttermin', fmtD(c.vet?.date))}${row('Diagnose', c.vet?.diagnosis)}</table>
@@ -811,9 +818,9 @@ $('fileRestore').addEventListener('change', async e => {
   e.target.value = '';
 });
 $('btnCsv').addEventListener('click', () => {
-  const head = ['Fallnummer', 'Name', 'Ringnummer', 'Geschlecht', 'Alter', 'Aufnahme', 'Fundort', 'Ampel', 'Befund', 'Diagnose', 'Status', 'Ausgang am', 'Bemerkung', 'Gewicht erste', 'Gewicht letzte', 'Medikamente'];
+  const head = ['Fallnummer', 'Name', 'Art', 'Ringnummer', 'Geschlecht', 'Alter', 'Aufnahme', 'Fundort', 'Ampel', 'Befund', 'Diagnose', 'Status', 'Ausgang am', 'Bemerkung', 'Gewicht erste', 'Gewicht letzte', 'Medikamente'];
   const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/\n/g, ' ') + '"';
-  const rows = CASES.map(c => { const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d)); return [c.nr, c.name, c.ring, c.sex, c.age, fmtD(c.admitted), c.foundPlace, AMPEL[ampelOf(c).k]?.n || '', [...(c.findings || []), c.findingsText].filter(Boolean).join('; '), c.vet?.diagnosis, STATUS[c.status], fmtD(c.outDate), c.outNote, ws[0]?.g, ws[ws.length - 1]?.g, (c.meds || []).map(m => m.name).join('; ')]; });
+  const rows = CASES.map(c => { const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d)); return [c.nr, c.name, speciesOf(c), c.ring, c.sex, c.age, fmtD(c.admitted), c.foundPlace, AMPEL[ampelOf(c).k]?.n || '', [...(c.findings || []), c.findingsText].filter(Boolean).join('; '), c.vet?.diagnosis, STATUS[c.status], fmtD(c.outDate), c.outNote, ws[0]?.g, ws[ws.length - 1]?.g, (c.meds || []).map(m => m.name).join('; ')]; });
   download('taubenakte-uebersicht-' + today() + '.csv', '﻿' + [head, ...rows].map(r => r.map(q).join(';')).join('\r\n'), 'text/csv');
 });
 

@@ -58,7 +58,8 @@ nav.bottom button[aria-pressed=true]{background:var(--acc)}
 
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
 @media(max-width:480px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.stats{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:560px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.stats{grid-template-columns:repeat(5,minmax(0,1fr))}.stat span{display:block;overflow-wrap:anywhere;hyphens:auto;line-height:1.25;margin-top:4px}
+@media(max-width:560px){.stats{grid-template-columns:repeat(6,minmax(0,1fr))}.stats .stat{grid-column:span 2}.stats .stat:nth-child(n+4){grid-column:span 3}}
 .stat.s-vet{border-top-color:var(--hot)}
 .adot{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;box-shadow:0 0 0 2px var(--card),0 0 0 3px rgba(0,0,0,.15)}
 .adot.big{width:34px;height:34px;flex:none}
@@ -154,7 +155,7 @@ svg.chart{width:100%;height:180px;display:block}
       <div class="stat s-due"><b id="stDue">0</b><span>heute offen</span></div>
       <div class="stat s-vet"><b id="stVet">0</b><span>zum Tierarzt</span></div>
       <div class="stat"><b id="stYear">0</b><span>Fälle dieses Jahr</span></div>
-      <div class="stat"><b id="stOut">0</b><span>ausgewildert/vermittelt</span></div>
+      <div class="stat"><b id="stOut">0</b><span>ausgewildert / vermittelt</span></div>
     </div>
     <div class="box">
       <h3>Ampel</h3>

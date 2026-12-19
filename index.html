@@ -58,6 +58,27 @@ nav.bottom button[aria-pressed=true]{background:var(--acc)}
 
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
 @media(max-width:480px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stats{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:560px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.stat.s-vet{border-top-color:var(--hot)}
+.adot{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;box-shadow:0 0 0 2px var(--card),0 0 0 3px rgba(0,0,0,.15)}
+.adot.big{width:34px;height:34px;flex:none}
+.ampel{display:flex;gap:12px;align-items:flex-start;border-left:6px solid var(--ac,#999);padding-left:12px}
+.ampel.none{display:grid;gap:4px;border-left-color:var(--line)}
+.ainfo{margin-top:4px}
+.vetd summary{cursor:pointer;display:inline-flex;align-items:center;min-height:34px;padding:4px 12px;border-radius:12px;background:var(--field);font-weight:600}
+.case.amp{border-left:8px solid var(--ac)}
+.amptop{border-top:8px solid var(--ac)}
+.badge.vet{background:var(--hot);color:#fff}.badge.obs{background:#d39a12;color:#fff}
+.arow{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;width:100%;text-align:start;background:none;border-bottom:1px solid var(--line);border-radius:0;padding:8px 0;min-height:52px}
+.arow small{display:block;color:var(--soft);font-weight:400}
+#ampelToday h4{margin:10px 0 2px;font-size:14px;color:var(--soft)}
+.mapsheet{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.mapsheet .mh{display:flex;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:var(--band)}
+.mapsheet .mh input{flex:1}
+#mapView{width:100%;height:100%}
+.mapsheet .mf{padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+#mapAdr{font-weight:600;min-height:1.5em}
+.mapsheet .leaflet-container{font:inherit}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;border-top:4px solid var(--main)}
 .stat b{display:block;font-size:26px;line-height:1}
 .stat span{font-size:13px;color:var(--soft)}
@@ -68,7 +89,7 @@ nav.bottom button[aria-pressed=true]{background:var(--acc)}
 .case b{font-size:17px}
 .case small{display:block;color:var(--soft);font-size:13px}
 .badge{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;background:var(--field);color:var(--ink);white-space:nowrap}
-.b-pflege{background:var(--acc);color:#fff}.b-ausgewildert{background:var(--ok);color:#fff}.b-vermittelt{background:#5b7fbf;color:#fff}.b-verstorben{background:#777;color:#fff}.b-weitergegeben{background:#8a6bb5;color:#fff}
+.b-pflege{background:var(--acc);color:#fff}.b-ausgewildert{background:var(--ok);color:#fff}.b-vermittelt{background:#5b7fbf;color:#fff}.b-verstorben{background:#777;color:#fff}.b-euthanasiert{background:#5a5f6b;color:#fff}.b-weitergegeben{background:#8a6bb5;color:#fff}
 .due{background:var(--warn);color:#fff}
 .rx{background:#b5473a;color:#fff}
 .tpl{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-top:10px}
@@ -131,8 +152,13 @@ svg.chart{width:100%;height:180px;display:block}
     <div class="stats">
       <div class="stat s-pflege"><b id="stPflege">0</b><span>in Pflege</span></div>
       <div class="stat s-due"><b id="stDue">0</b><span>heute offen</span></div>
+      <div class="stat s-vet"><b id="stVet">0</b><span>zum Tierarzt</span></div>
       <div class="stat"><b id="stYear">0</b><span>Fälle dieses Jahr</span></div>
       <div class="stat"><b id="stOut">0</b><span>ausgewildert/vermittelt</span></div>
+    </div>
+    <div class="box">
+      <h3>Ampel</h3>
+      <div id="ampelToday"></div>
     </div>
     <div class="box">
       <h3>Heute fällig <span class="muted" id="todayDate"></span></h3>
@@ -191,8 +217,15 @@ svg.chart{width:100%;height:180px;display:block}
 </main>
 
 <div class="zoom" id="zoom" hidden><img id="zoomImg" alt=""></div>
+<div class="mapsheet" id="mapSheet" hidden role="dialog" aria-label="Fundort auf der Karte setzen">
+  <div class="mh"><input id="mapQ" type="search" placeholder="Adresse oder Ort suchen" aria-label="Adresse suchen"><button class="acc" id="mapGo">Suchen</button></div>
+  <div id="mapView"></div>
+  <div class="mf"><div id="mapAdr"></div><div class="muted">Auf die Karte tippen oder die Nadel ziehen. Adressdaten: OpenStreetMap (Nominatim).</div>
+    <div class="row"><button class="acc" id="mapOk" disabled>Übernehmen</button><button id="mapMe">📍 Mein Standort</button><button id="mapCancel">Abbrechen</button></div></div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <input type="file" id="photoIn" accept="image/*" capture="environment" hidden multiple>
+<input type="file" id="photoLib" accept="image/*" hidden multiple>
 
 <nav class="bottom" aria-label="Bereiche">
   <button data-pg="heute" aria-pressed="true"><span aria-hidden="true">☀</span>Heute</button>
@@ -201,7 +234,7 @@ svg.chart{width:100%;height:180px;display:block}
   <button data-pg="vorlagen" aria-pressed="false"><span aria-hidden="true">💊</span>Vorlagen</button>
   <button data-pg="daten" aria-pressed="false"><span aria-hidden="true">⇅</span>Daten</button>
 </nav>
-<script src="presets.js?v=2"></script>
-<script src="app.js?v=5"></script>
+<script src="presets.js?v=3"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

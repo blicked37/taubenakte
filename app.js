@@ -6,9 +6,9 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '5 (13.12.2026)';
+const VERSION = '6 (19.12.2026)';
 
-const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben' };
+const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben', euthanasiert: 'Euthanasiert' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
 const SEX = ['unbekannt', 'Täuber', 'Täubin'];
 const AGE = ['unbekannt', 'Nestling', 'Ästling/Jungtaube', 'erwachsen'];
@@ -41,6 +41,70 @@ const settings = () => { try { return JSON.parse(localStorage.getItem('ta_settin
 function setSetting(k, v) { const s = settings(); s[k] = v; try { localStorage.setItem('ta_settings', JSON.stringify(s)); } catch {} }
 
 function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 2500); }
+
+/* ================= Ampel (Schwere des Falls) ================= */
+const AMPEL = {
+  gruen: { n: 'Grün', c: '#2f8f5b', r: 1, d: 'Kann zu Hause gepäppelt werden.' },
+  gelb: { n: 'Gelb', c: '#d39a12', r: 2, d: 'Beobachten. Ohne Besserung nach der Beobachtungszeit zum Tierarzt – der entscheidet dann.' },
+  rot: { n: 'Rot', c: '#c4473a', r: 3, d: 'Direkt zum Tierarzt. Weitere Behandlung nach tierärztlicher Entscheidung.' }
+};
+const addDays = (d, n) => new Date(new Date(d + 'T12:00').getTime() + n * 864e5).toLocaleDateString('sv');
+const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+/* Krankheiten eines Falls: übernommene Behandlungspläne + Vorlagen, deren Befund angekreuzt ist */
+function caseDiseases(c) {
+  const ids = new Set(c.diseases || []);
+  for (const d of P.diseases) if (d.finding && (c.findings || []).includes(d.finding)) ids.add(d.id);
+  return P.diseases.filter(d => ids.has(d.id));
+}
+function ampelAuto(c) {
+  let k = '', days = null; const src = [];
+  for (const d of caseDiseases(c)) {
+    if (!AMPEL[d.ampel]) continue;
+    if (!k || AMPEL[d.ampel].r > AMPEL[k].r) k = d.ampel;
+    if (d.ampel === 'gelb') { const t = parseInt(d.beobTage, 10) || 14; days = days == null ? t : Math.min(days, t); }
+    src.push(d.name);
+  }
+  return { k, days: days ?? 14, src };
+}
+/* aktueller Stand: Farbe, Beobachtungszeit, ob der Tierarzt gefragt werden muss */
+function ampelOf(c) {
+  const auto = ampelAuto(c), k = c.ampel || auto.k;
+  const days = c.ampel === 'gelb' ? (parseInt(c.ampelTage, 10) || auto.days) : auto.days;
+  const out = { k, manual: !!c.ampel, src: auto.src, days, decided: !!(c.vetDecision?.date || c.vetDecision?.text), active: c.status === 'pflege' };
+  if (k === 'gelb') {
+    out.start = c.ampelStart || c.admitted || today(); out.end = addDays(out.start, out.days);
+    out.dayN = Math.max(1, daysBetween(out.start, today()) + 1); out.left = daysBetween(today(), out.end); out.overdue = out.left < 0 || (out.left === 0);
+  }
+  out.needVet = out.active && !out.decided && (k === 'rot' || (k === 'gelb' && out.overdue));
+  return out;
+}
+/* merkt sich, wann eine Gelb-Beobachtung beginnt */
+function syncAmpel(c) {
+  const k = c.ampel || ampelAuto(c).k;
+  if (k === c.ampelKey) return false;
+  const first = c.ampelKey === undefined;
+  if (k === 'gelb') c.ampelStart = first ? (c.admitted || today()) : today();
+  c.ampelKey = k; return true;
+}
+const ampelDot = (k, big) => k ? `<span class="adot${big ? ' big' : ''}" style="background:${AMPEL[k].c}" title="Ampel ${AMPEL[k].n}"></span>` : '';
+function ampelBoxHTML(c) {
+  const a = ampelOf(c);
+  if (!a.k) return `<div class="ampel none"><b>Ampel: noch keine Farbe</b><span class="muted">Die Farbe kommt aus dem Befund: In den Vorlagen bei einer Krankheit „Ampel“ einstellen und hier den passenden Befund ankreuzen – oder unten im Befund selbst wählen.</span></div>`;
+  const A = AMPEL[a.k];
+  let info = '', acts = '';
+  if (!a.active) info = `Fall abgeschlossen (${esc(STATUS[c.status])}).`;
+  else if (a.decided) info = `<b>Tierarzt hat entschieden</b>${c.vetDecision.date ? ' am ' + esc(fmtD(c.vetDecision.date)) : ''}${c.vetDecision.text ? ': ' + esc(c.vetDecision.text) : ''}. Behandlung nach tierärztlicher Entscheidung.`;
+  else if (a.k === 'rot') info = '<b>Zum Tierarzt!</b> Weitere Behandlung nach tierärztlicher Entscheidung.';
+  else if (a.k === 'gelb') info = a.overdue ? `<b>Beobachtungszeit vorbei</b> (${a.days} Tage seit ${esc(fmtD(a.start))}). Gibt es eine Besserung? Sonst zum Tierarzt.` : `<b>Beobachtung: Tag ${a.dayN} von ${a.days}</b> – bis ${esc(fmtD(a.end))}. Ohne Besserung danach zum Tierarzt.`;
+  else info = 'Pflege zu Hause.';
+  if (a.active && !a.decided) {
+    if (a.k === 'gelb') acts = `<button class="small" data-amp="better">✓ Besserung → Grün</button><button class="small danger" data-amp="vet">✗ Keine Besserung → Tierarzt</button>`;
+    if (a.k === 'rot' || (a.k === 'gelb' && a.overdue)) acts += `<details class="vetd"><summary class="small">Tierarzt-Entscheidung eintragen</summary><div class="grid2" style="margin-top:8px"><label>Datum<input type="date" id="vdD" value="${today()}"></label><label>Entscheidung<input id="vdT" placeholder="z. B. Behandlung mit …, Kontrolle in 1 Woche"></label></div><div class="row"><button class="acc small" data-amp="decide">Speichern</button></div></details>`;
+  }
+  if (a.decided && a.active) acts = `<button class="small" data-amp="undecide">Entscheidung zurücknehmen</button>`;
+  return `<div class="ampel" style="--ac:${A.c}">${ampelDot(a.k, 1)}<div><b>Ampel ${A.n}</b>${a.manual ? ' <span class="muted">(selbst gewählt)</span>' : a.src.length ? ' <span class="muted">wegen ' + esc(a.src.join(', ')) + '</span>' : ''}<div class="ainfo">${info}</div>${acts ? `<div class="row">${acts}</div>` : ''}</div></div>`;
+}
+function refreshAmpel(c) { const b = $('ampelBox'); if (b) b.innerHTML = ampelBoxHTML(c); }
 
 /* ================= Medikamente: was ist heute fällig ================= */
 function medActive(m, d = today()) { return (!m.start || m.start <= d) && (!m.end || m.end >= d); }
@@ -77,6 +141,7 @@ let backAt = 0;
 window.addEventListener('popstate', e => {
   const st = e.state || {};
   if (!$('zoom').hidden) { $('zoom').hidden = true; try { history.pushState({ pg: cur, id: openId }, ''); } catch {} return; }
+  if (!$('mapSheet').hidden) { closeMap(true); return; }
   if (st.root) { if (Date.now() - backAt < 2000) { history.back(); return; } backAt = Date.now(); try { history.pushState({ pg: cur, id: openId }, ''); } catch {} toast('Zum Schließen nochmal zurückwischen.'); return; }
   if (st.pg === 'akte' && st.id) { openCase(st.id, true); return; }
   if (st.pg) show(st.pg, true);
@@ -96,6 +161,12 @@ function renderHeute() {
       <span class="badge${x.done ? '' : ' due'}">${esc(x.t)}</span></label>`).join('')
     : '<p class="muted">Heute ist nichts fällig. Medikamente trägst du in der Akte einer Taube ein.</p>';
   dueCache = due;
+  const amp = CASES.filter(c => c.status === 'pflege').map(c => ({ c, a: ampelOf(c) })).filter(x => x.a.k === 'rot' || x.a.k === 'gelb');
+  const vet = amp.filter(x => x.a.needVet), obs = amp.filter(x => !x.a.needVet && x.a.k === 'gelb' && !x.a.decided);
+  $('stVet').textContent = vet.length;
+  $('ampelToday').innerHTML = (vet.length ? '<h4>Tierarzt-Meinung einholen</h4>' + vet.map(x => `<button class="arow" data-open="${esc(x.c.id)}">${ampelDot(x.a.k)}<span><b>${esc(x.c.name || 'ohne Namen')}</b> <span class="muted">${esc(x.c.nr)}</span><small>${x.a.k === 'rot' ? 'Rot – direkt zum Tierarzt' : 'Gelb – Beobachtung seit ' + esc(fmtD(x.a.start)) + ' vorbei'}</small></span></button>`).join('') : '')
+    + (obs.length ? '<h4>In Beobachtung</h4>' + obs.map(x => `<button class="arow" data-open="${esc(x.c.id)}">${ampelDot('gelb')}<span><b>${esc(x.c.name || 'ohne Namen')}</b> <span class="muted">${esc(x.c.nr)}</span><small>Tag ${x.a.dayN} von ${x.a.days} · noch ${x.a.left} Tag${x.a.left === 1 ? '' : 'e'}</small></span></button>`).join('') : '')
+    || '<p class="muted">Keine roten oder gelben Fälle in Pflege.</p>';
   const rec = CASES.slice().sort((a, b) => b.updated - a.updated).slice(0, 5);
   $('recent').innerHTML = rec.length ? rec.map(caseRow).join('') : '<div class="empty">Noch keine Akten. Unten auf „Neuer Fall“ tippen.</div>';
   thumbs($('recent'));
@@ -113,11 +184,12 @@ $('qReset').addEventListener('click', () => { $('q').value = ''; renderList(); }
 function caseRow(c) {
   const due = (c.meds || []).some(m => medActive(m) && (m.times?.length ? m.times : ['–']).some(t => !m.given?.[today() + '|' + t])) && c.status === 'pflege';
   const last = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d)).pop();
-  return `<button class="case" data-open="${esc(c.id)}"><span class="ph" data-thumb="${esc(c.id)}">🕊</span>
+  const a = ampelOf(c);
+  return `<button class="case${a.k ? ' amp' : ''}" data-open="${esc(c.id)}" style="${a.k ? '--ac:' + AMPEL[a.k].c : ''}"><span class="ph" data-thumb="${esc(c.id)}">🕊</span>
     <span><b>${esc(c.name || 'ohne Namen')}</b> <span class="muted">${esc(c.nr)}</span>
       <small>${esc(fmtD(c.admitted))}${c.foundPlace ? ' · ' + esc(c.foundPlace) : ''}</small>
       <small>${esc((c.findings || []).slice(0, 3).join(', ') || c.findingsText || '')}${last ? ' · ' + esc(last.g) + ' g' : ''}</small></span>
-    <span style="display:grid;gap:4px;justify-items:end"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status] || c.status)}</span>${due ? '<span class="badge due">Medis offen</span>' : ''}</span></button>`;
+    <span style="display:grid;gap:4px;justify-items:end"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status] || c.status)}</span>${due ? '<span class="badge due">Medis offen</span>' : ''}${a.needVet ? '<span class="badge vet">Tierarzt!</span>' : a.k === 'gelb' && a.active && !a.decided ? `<span class="badge obs">Tag ${a.dayN}/${a.days}</span>` : ''}</span></button>`;
 }
 function renderList() {
   const q = $('q').value.trim().toLowerCase();
@@ -128,7 +200,7 @@ function renderList() {
   $('caseList').innerHTML = list.map(caseRow).join('') || `<div class="empty">${CASES.length ? 'Keine Akte passt.' : 'Noch keine Akten. Unten auf „Neuer Fall“ tippen.'}</div>`;
   thumbs($('caseList'));
 }
-for (const id of ['caseList', 'recent']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openCase(b.dataset.open); });
+for (const id of ['caseList', 'recent', 'ampelToday']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openCase(b.dataset.open); });
 const urls = new Map();
 function coverOf(c, photos) { return photos.find(p => p.id === c.cover) || photos[0] || null; }
 let coverNext = false;
@@ -139,12 +211,13 @@ async function openCoverSheet(c) {
   const sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'coverSheet';
   sh.innerHTML = `<div class="sheetbox" role="dialog" aria-label="Profilbild wählen"><h3>Profilbild wählen</h3>
     <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-pick="${esc(p.id)}" class="${cur?.id === p.id ? 'picked' : ''}"><figcaption>${esc(fmtD(p.date))}${cur?.id === p.id ? ' · aktuell' : ''}</figcaption></figure>`).join('')}</div>
-    <div class="row" style="margin-top:12px"><button class="acc" id="coverNew">📷 Neues Foto aufnehmen</button><button id="coverClose">Abbrechen</button></div></div>`;
+    <div class="row" style="margin-top:12px"><button class="acc" id="coverNew">📷 Neues Foto aufnehmen</button><button class="acc" id="coverLib">🖼 Aus Galerie</button><button id="coverClose">Abbrechen</button></div></div>`;
   document.body.appendChild(sh);
   const close = () => sh.remove();
   sh.addEventListener('click', async e => {
     if (e.target === sh || e.target.id === 'coverClose') return close();
     if (e.target.id === 'coverNew') { close(); coverNext = true; $('photoIn').click(); return; }
+    if (e.target.id === 'coverLib') { close(); coverNext = true; $('photoLib').click(); return; }
     const id = e.target.dataset.pick; if (!id) return;
     c.cover = id; await saveCase(c); await load(); close(); renderCase(c); toast('Profilbild geändert.');
   });
@@ -212,6 +285,7 @@ function secHint(c, k, ws, photos) {
 }
 async function renderCase(c) {
   curCase = c;
+  if (syncAmpel(c)) saveCase(c);
   const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
   const cover = coverOf(c, photos);
   const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d) || (a.t || '').localeCompare(b.t || ''));
@@ -240,6 +314,8 @@ async function renderCase(c) {
     befund: `  <details class="box sec" data-sec="befund"${secO(c,'befund')}><summary><h3>Befund bei Aufnahme<small class="muted sechint">${secHint(c,'befund',ws,photos)}</small></h3></summary>
     <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
     <div id="dInfo" class="medinfo" hidden></div>
+    <div class="grid2" style="margin-bottom:12px"><label>Ampel des Falls<select id="ampSel"><option value=""${c.ampel ? '' : ' selected'}>automatisch aus Befund${ampelAuto(c).k ? ' (' + AMPEL[ampelAuto(c).k].n + ')' : ''}</option>${Object.entries(AMPEL).map(([k, x]) => `<option value="${k}"${c.ampel === k ? ' selected' : ''}>${x.n} – ${k === 'gruen' ? 'zu Hause päppeln' : k === 'gelb' ? 'beobachten' : 'direkt zum Tierarzt'}</option>`).join('')}</select></label>
+      ${c.ampel === 'gelb' ? `<label>Beobachtungszeit in Tagen<input id="ampDays" type="number" min="1" inputmode="numeric" value="${esc(c.ampelTage || ampelAuto(c).days)}"></label>` : ''}</div>
     <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
     <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
       ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
@@ -254,13 +330,14 @@ async function renderCase(c) {
     ${inp('foundPlace', 'Fundort (Adresse/Beschreibung)', 'text', ' class="wide"')}
     ${area('foundCircumstances', 'Fundumstände', ' class="wide"')}
   </div>
-  <div class="row"><button id="btnGeo">📍 Aktuellen Standort übernehmen</button>${map ? `<a href="${esc(map)}" target="_blank" rel="noopener">Auf Karte zeigen ↗</a>` : ''}</div></details>`,
+  <div class="row"><button class="acc" id="btnMap">🗺 Auf der Karte setzen</button><button id="btnGeo">📍 Aktueller Standort</button></div>
+  ${map ? `<div class="row"><a href="${esc(map)}" target="_blank" rel="noopener">OpenStreetMap ↗</a><a href="https://www.google.com/maps/search/?api=1&amp;query=${c.foundLat},${c.foundLon}" target="_blank" rel="noopener">In Google Maps öffnen ↗</a><span class="muted">${c.foundLat}, ${c.foundLon}</span></div>` : ''}</details>`,
     finder: `  <details class="box sec" data-sec="finder"${secO(c,'finder')}><summary><h3>Finder / Abgabe durch<small class="muted sechint">${secHint(c,'finder',ws,photos)}</small></h3></summary><div class="grid2">
     ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
     ${inp('finder.mail', 'E-Mail', 'email')}${inp('finder.note', 'Notiz (z. B. möchte Rückmeldung)')}
   </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>`,
     fotos: `  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
-    <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen / auswählen</button></div>
+    <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen</button><button class="acc" id="pLib">🖼 Aus Galerie wählen</button></div>
     <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button><button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
     status: `  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
@@ -271,11 +348,12 @@ async function renderCase(c) {
     <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>`
   };
   $('pg-akte').innerHTML = `
-  <div class="box" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center">
+  <div class="box${ampelOf(c).k ? ' amptop' : ''}" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center;${ampelOf(c).k ? '--ac:' + AMPEL[ampelOf(c).k].c : ''}">
     <button id="coverBtn" class="coverbtn" aria-label="Profilbild wählen"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${cover ? `background-image:url(${blobUrl(cover)})` : ''}">${cover ? '' : '🕊'}</span><span class="coveredit" aria-hidden="true">✎</span></button>
     <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
       <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
   </div>
+  <div class="box" id="ampelBox">${ampelBoxHTML(c)}</div>
   <div class="row" style="justify-content:flex-end;margin:8px 0 -4px"><button id="allOpen" class="small">Alle Abschnitte auf/zu</button></div>
 
 ${secOrder(c).map(k => SECS[k]).join('')}
@@ -317,7 +395,9 @@ $('pg-akte').addEventListener('input', e => {
 $('pg-akte').addEventListener('change', async e => {
   const t = e.target, c = curCase; if (!c) return;
   if (t.dataset.f === 'status') { if (t.value !== 'pflege' && !c.outDate) c.outDate = today(); await saveCase(c); await load(); renderCase(c); return; }
-  if (t.closest('#chips')) { c.findings = [...$('chips').querySelectorAll('input:checked')].map(x => x.value); await saveCase(c); await load(); return; }
+  if (t.closest('#chips')) { c.findings = [...$('chips').querySelectorAll('input:checked')].map(x => x.value); syncAmpel(c); await saveCase(c); await load(); refreshAmpel(c); return; }
+  if (t.id === 'ampSel') { const old = c.ampel || ampelAuto(c).k; c.ampel = t.value; const now = c.ampel || ampelAuto(c).k; if (now !== old) { c.log = c.log || []; c.log.push({ id: uid(), d: today(), t: 'Ampel auf ' + (now ? AMPEL[now].n : 'keine Farbe') + ' gesetzt' + (c.ampel ? '' : ' (automatisch)') + '.', created: Date.now() }); } syncAmpel(c); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.id === 'ampDays') { c.ampelTage = parseInt(t.value, 10) || ''; await saveCase(c); await load(); refreshAmpel(c); return; }
   if (t.id === 'mPreset') {
     const pm = medById(t.value); if (!pm) { $('mInfo').hidden = true; return; }
     $('mName').value = pm.name; $('mDose').value = pm.dose || ''; $('mTimes').value = (pm.times || []).join(', '); $('mDays').value = pm.days || ''; $('mNote').value = [pm.verabreichung, pm.note].filter(Boolean).join(' · ');
@@ -338,9 +418,23 @@ $('pg-akte').addEventListener('click', async e => {
   if (id === 'btnGeo') {
     if (!navigator.geolocation) return toast('Standort ist hier nicht verfügbar.');
     t.textContent = 'Suche Standort …';
-    navigator.geolocation.getCurrentPosition(async p => { c.foundLat = +p.coords.latitude.toFixed(6); c.foundLon = +p.coords.longitude.toFixed(6); if (!c.foundPlace) c.foundPlace = c.foundLat + ', ' + c.foundLon; await saveCase(c); await load(); renderCase(c); toast('Standort übernommen.'); },
-      () => { t.textContent = '📍 Aktuellen Standort übernehmen'; toast('Standort nicht freigegeben.'); }, { enableHighAccuracy: true, timeout: 15000 });
+    navigator.geolocation.getCurrentPosition(async p => {
+      c.foundLat = +p.coords.latitude.toFixed(6); c.foundLon = +p.coords.longitude.toFixed(6);
+      const adr = await reverseGeo(c.foundLat, c.foundLon);
+      c.foundPlace = adr || c.foundPlace || (c.foundLat + ', ' + c.foundLon);
+      await saveCase(c); await load(); renderCase(c); toast(adr ? 'Standort und Adresse übernommen.' : 'Standort übernommen (Adresse nur mit Internet).');
+    }, () => { t.textContent = '📍 Aktueller Standort'; toast('Standort nicht freigegeben.'); }, { enableHighAccuracy: true, timeout: 15000 });
     return;
+  }
+  if (id === 'btnMap') { openMap(c); return; }
+  const amp = t.closest('[data-amp]')?.dataset.amp;
+  if (amp) {
+    c.log = c.log || [];
+    if (amp === 'better') { c.ampel = 'gruen'; c.log.push({ id: uid(), d: today(), t: 'Beobachtung: Besserung – Ampel auf Grün.', created: Date.now() }); }
+    if (amp === 'vet') { c.ampel = 'rot'; c.log.push({ id: uid(), d: today(), t: 'Beobachtung: keine Besserung – zum Tierarzt (Ampel Rot).', created: Date.now() }); }
+    if (amp === 'decide') { const txt = $('vdT').value.trim(), dd = $('vdD').value || today(); c.vetDecision = { date: dd, text: txt }; if (!c.vet?.date) set(c, 'vet.date', dd); c.log.push({ id: uid(), d: dd, t: 'Tierarzt-Entscheidung' + (txt ? ': ' + txt : '') + '.', created: Date.now() }); }
+    if (amp === 'undecide') { c.vetDecision = null; }
+    syncAmpel(c); await saveCase(c); await load(); renderCase(c); return;
   }
   if (id === 'dApply') {
     const d = P.diseases.find(x => x.id === $('dPreset').value); if (!d) { $('dPreset').focus(); return; }
@@ -348,6 +442,7 @@ $('pg-akte').addEventListener('click', async e => {
     const added = [];
     for (const mid of d.meds || []) { const pm = medById(mid); if (pm) { c.meds.push(medFromPreset(pm)); added.push(pm); } }
     if (d.finding && !(c.findings || []).includes(d.finding)) c.findings = [...(c.findings || []), d.finding];
+    c.diseases = [...new Set([...(c.diseases || []), d.id])]; syncAmpel(c);
     c.log.push({ id: uid(), d: today(), t: 'Behandlungsplan „' + d.name + '“ übernommen' + (added.length ? ': ' + added.map(x => x.name).join(', ') : '') + '.' + (d.massnahmen ? '\nMaßnahmen: ' + d.massnahmen : ''), created: Date.now() });
     await saveCase(c); await load(); renderCase(c);
     const miss = added.filter(x => !x.dose).length;
@@ -380,6 +475,7 @@ $('pg-akte').addEventListener('click', async e => {
   }
   if (t.dataset.dl) { if (!confirmTwice(t)) return; c.log = c.log.filter(l => l.id !== t.dataset.dl); await saveCase(c); await load(); renderCase(c); return; }
   if (id === 'pAdd') { $('photoIn').click(); return; }
+  if (id === 'pLib') { $('photoLib').click(); return; }
   if (t.closest('#coverBtn')) { openCoverSheet(c); return; }
   if (t.dataset.cover) { c.cover = t.dataset.cover; await saveCase(c); await load(); renderCase(c); toast('Profilbild geändert.'); return; }
   if (t.dataset.dp) { if (!confirmTwice(t)) return; await delPhoto(t.dataset.dp); renderCase(c); return; }
@@ -392,6 +488,89 @@ $('pg-akte').addEventListener('click', async e => {
     await delCase(c.id); await load(); toast('Akte gelöscht.'); show('akten');
   }
 });
+/* ================= Karte: Fundort von Hand setzen (OpenStreetMap) ================= */
+let leafletP = null;
+function loadLeaflet() {
+  if (self.L) return Promise.resolve();
+  if (!leafletP) leafletP = new Promise((res, rej) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/leaflet/leaflet.css'; document.head.append(css);
+    const s = document.createElement('script'); s.src = 'vendor/leaflet/leaflet.js'; s.onload = res; s.onerror = () => { leafletP = null; rej(); }; document.head.append(s);
+  });
+  return leafletP;
+}
+function fmtAddr(j) {
+  const a = j?.address; if (!a) return j?.display_name || '';
+  const street = [a.road || a.pedestrian || a.footway || a.path || a.square || a.place, a.house_number].filter(Boolean).join(' ');
+  const city = [a.postcode, a.city || a.town || a.village || a.municipality].filter(Boolean).join(' ');
+  const part = a.suburb || a.city_district || a.quarter || a.neighbourhood || '';
+  return [street || a.amenity || a.park || '', city].filter(Boolean).join(', ') + (part && !city.includes(part) ? ' (' + part + ')' : '') || j.display_name || '';
+}
+async function reverseGeo(lat, lon) {
+  if (!navigator.onLine) return '';
+  try { const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=de&zoom=18&addressdetails=1`); return r.ok ? fmtAddr(await r.json()) : ''; } catch { return ''; }
+}
+let mapObj = null, mapMarker = null, mapPick = null, mapCase = null;
+async function openMap(c) {
+  mapCase = c; mapPick = c.foundLat != null ? { lat: c.foundLat, lon: c.foundLon, adr: c.foundPlace } : null;
+  $('mapSheet').hidden = false; document.body.style.overflow = 'hidden';
+  try { history.pushState({ pg: 'akte', id: c.id, map: 1 }, ''); } catch {}
+  $('mapAdr').textContent = mapPick ? (c.foundPlace || '') : 'Tippe auf die Karte, um den Fundort zu setzen.';
+  $('mapOk').disabled = !mapPick;
+  if (!navigator.onLine) { $('mapAdr').textContent = 'Die Karte braucht Internet.'; }
+  try { await loadLeaflet(); } catch { $('mapAdr').textContent = 'Karte konnte nicht geladen werden.'; return; }
+  if (!mapObj) {
+    mapObj = L.map('mapView', { zoomControl: true }).setView([51.5136, 7.4653], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap-Mitwirkende' }).addTo(mapObj);
+    mapObj.on('click', e => setPick(e.latlng.lat, e.latlng.lng));
+  }
+  setTimeout(() => {
+    mapObj.invalidateSize();
+    if (mapPick) { setMarker(mapPick.lat, mapPick.lon); mapObj.setView([mapPick.lat, mapPick.lon], 17); }
+    else if (mapMarker) { mapMarker.remove(); mapMarker = null; }
+    if (!mapPick && navigator.geolocation) navigator.geolocation.getCurrentPosition(p => { if (!mapPick) mapObj.setView([p.coords.latitude, p.coords.longitude], 16); }, () => {}, { timeout: 8000 });
+  }, 60);
+}
+function setMarker(lat, lon) {
+  if (!mapMarker) { mapMarker = L.marker([lat, lon], { draggable: true }).addTo(mapObj); mapMarker.on('dragend', () => { const p = mapMarker.getLatLng(); setPick(p.lat, p.lng); }); }
+  else mapMarker.setLatLng([lat, lon]);
+}
+let geoT = 0;
+async function setPick(lat, lon) {
+  lat = +lat.toFixed(6); lon = +lon.toFixed(6);
+  setMarker(lat, lon); mapPick = { lat, lon, adr: '' }; $('mapOk').disabled = false;
+  $('mapAdr').textContent = 'Suche Adresse …';
+  const my = ++geoT; const adr = await reverseGeo(lat, lon); if (my !== geoT) return;
+  mapPick.adr = adr; $('mapAdr').textContent = adr || (lat + ', ' + lon + ' (keine Adresse gefunden)');
+}
+function closeMap(fromHistory) {
+  if (!fromHistory && history.state?.map) { history.back(); return; }
+  $('mapSheet').hidden = true; document.body.style.overflow = '';
+}
+$('mapCancel').addEventListener('click', () => closeMap());
+$('mapMe').addEventListener('click', () => {
+  if (!navigator.geolocation) return toast('Standort ist hier nicht verfügbar.');
+  navigator.geolocation.getCurrentPosition(p => { mapObj?.setView([p.coords.latitude, p.coords.longitude], 18); setPick(p.coords.latitude, p.coords.longitude); }, () => toast('Standort nicht freigegeben.'), { enableHighAccuracy: true, timeout: 15000 });
+});
+async function mapSearch() {
+  const q = $('mapQ').value.trim(); if (!q || !mapObj) return;
+  $('mapAdr').textContent = 'Suche …';
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=de&countrycodes=de&q=' + encodeURIComponent(q));
+    const j = (await r.json())[0];
+    if (!j) { $('mapAdr').textContent = 'Nichts gefunden – anders schreiben oder direkt auf die Karte tippen.'; return; }
+    mapObj.setView([+j.lat, +j.lon], 18); setMarker(+j.lat, +j.lon);
+    mapPick = { lat: +(+j.lat).toFixed(6), lon: +(+j.lon).toFixed(6), adr: fmtAddr(j) }; $('mapOk').disabled = false; $('mapAdr').textContent = mapPick.adr;
+  } catch { $('mapAdr').textContent = 'Suche geht nur mit Internet.'; }
+}
+$('mapGo').addEventListener('click', mapSearch);
+$('mapQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapSearch(); } });
+$('mapOk').addEventListener('click', async () => {
+  const c = mapCase; if (!c || !mapPick) return;
+  c.foundLat = mapPick.lat; c.foundLon = mapPick.lon;
+  c.foundPlace = mapPick.adr || c.foundPlace || (mapPick.lat + ', ' + mapPick.lon);
+  await saveCase(c); await load(); closeMap(); renderCase(c); toast('Fundort übernommen.');
+});
+
 function confirmTwice(b, label = 'Wirklich?') {
   if (b.dataset.sure) return true;
   const old = b.textContent; b.dataset.sure = '1'; b.textContent = label; b.classList.add('danger');
@@ -401,7 +580,7 @@ function confirmTwice(b, label = 'Wirklich?') {
 $('zoom').addEventListener('click', () => history.state?.zoom ? history.back() : ($('zoom').hidden = true));
 
 /* Fotos: verkleinern und speichern */
-$('photoIn').addEventListener('change', async e => {
+async function onPhotos(e) {
   const c = curCase; if (!c) return;
   for (const f of e.target.files) {
     try {
@@ -414,8 +593,11 @@ $('photoIn').addEventListener('change', async e => {
       if (coverNext) { c.cover = pid; coverNext = false; }
     } catch { toast('Ein Foto konnte nicht gelesen werden.'); }
   }
-  coverNext = false; e.target.value = ''; await saveCase(c); await load(); renderCase(c); toast('Foto gespeichert.');
-});
+  const n = e.target.files.length;
+  coverNext = false; e.target.value = ''; await saveCase(c); await load(); renderCase(c); toast(n > 1 ? n + ' Fotos gespeichert.' : 'Foto gespeichert.');
+}
+$('photoIn').addEventListener('change', onPhotos);
+$('photoLib').addEventListener('change', onPhotos);
 
 /* ================= Fallakte exportieren ================= */
 const blobToData = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
@@ -437,7 +619,7 @@ table{border-collapse:collapse;width:100%}th{text-align:left;width:34%;color:#5f
 <h2>Taube</h2><table>${row('Name', c.name)}${row('Fallnummer', c.nr)}${row('Ringnummer', c.ring)}${row('Geschlecht', c.sex !== 'unbekannt' ? c.sex : '')}${row('Alter', c.age !== 'unbekannt' ? c.age : '')}${row('Farbe / Merkmale', c.color)}</table>
 <h2>Fund</h2><table>${row('Aufgenommen', fmtD(c.admitted) + (c.admittedTime ? ', ' + c.admittedTime + ' Uhr' : ''))}${row('Fundort', c.foundPlace)}${c.foundLat != null ? row('Koordinaten', c.foundLat + ', ' + c.foundLon) : ''}${row('Fundumstände', c.foundCircumstances)}</table>
 ${withFinder && (c.finder?.name || c.finder?.phone || c.finder?.mail) ? `<h2>Finder / Abgabe durch</h2><table>${row('Name', c.finder.name)}${row('Telefon', c.finder.phone)}${row('E-Mail', c.finder.mail)}${row('Notiz', c.finder.note)}</table>` : ''}
-<h2>Befund</h2><table>${row('Befund bei Aufnahme', (c.findings || []).join(', '))}${row('Beschreibung', c.findingsText)}${row('Tierarzt', c.vet?.name)}${row('Tierarzttermin', fmtD(c.vet?.date))}${row('Diagnose', c.vet?.diagnosis)}</table>
+<h2>Befund</h2><table>${(() => { const a = ampelOf(c); return a.k ? row('Ampel', AMPEL[a.k].n + ' – ' + AMPEL[a.k].d + (a.k === 'gelb' ? ' Beobachtung ' + a.days + ' Tage ab ' + fmtD(a.start) + '.' : '')) : ''; })()}${row('Tierarzt-Entscheidung', c.vetDecision ? [fmtD(c.vetDecision.date), c.vetDecision.text].filter(Boolean).join(': ') : '')}${row('Befund bei Aufnahme', (c.findings || []).join(', '))}${row('Beschreibung', c.findingsText)}${row('Tierarzt', c.vet?.name)}${row('Tierarzttermin', fmtD(c.vet?.date))}${row('Diagnose', c.vet?.diagnosis)}</table>
 ${(c.meds || []).length ? `<h2>Medikamente & Behandlung</h2><table class="tbl"><tr><th>Mittel</th><th>Dosis</th><th>Zeiten</th><th>Zeitraum</th><th>gegeben</th></tr>${c.meds.map(m => `<tr><td>${esc(m.name)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${esc(m.dose)}</td><td>${esc((m.times || []).join(', '))}</td><td>${esc(fmtD(m.start))}${m.end ? ' – ' + esc(fmtD(m.end)) : ' – laufend'}</td><td>${Object.keys(m.given || {}).length}×</td></tr>`).join('')}</table>` : ''}
 ${ws.length ? `<h2>Gewicht</h2>${ws.length > 1 ? chartSVG(ws) : ''}<table class="tbl"><tr><th>Datum</th><th>Gewicht</th></tr>${ws.map(w => `<tr><td>${esc(fmtD(w.d))}</td><td>${esc(w.g)} g</td></tr>`).join('')}</table>` : ''}
 ${(c.log || []).length ? `<h2>Verlauf</h2><table class="tbl">${c.log.slice().sort((a, b) => a.d.localeCompare(b.d) || a.created - b.created).map(l => `<tr><td style="width:22%;white-space:nowrap">${esc(fmtD(l.d))}</td><td>${esc(l.t).replace(/\n/g, '<br>')}</td></tr>`).join('')}</table>` : ''}
@@ -463,6 +645,10 @@ let P;
 function loadPresets() {
   try { P = JSON.parse(localStorage.getItem('ta_presets') || 'null'); } catch { P = null; }
   if (!P) { P = { meds: BUILTIN.meds.map(m => ({ dose: '', ...m })), diseases: BUILTIN.diseases.map(d => ({ ...d })) }; savePresets(); }
+  /* ab Version 6: Ampel-Voreinstellung übernehmen, wenn noch nie eingestellt */
+  let ch = false;
+  for (const d of P.diseases) if (d.ampel === undefined) { const b = BUILTIN.diseases.find(x => x.id === d.id); d.ampel = b?.ampel || ''; d.beobTage = b?.beobTage || 14; ch = true; }
+  if (ch) savePresets();
 }
 function savePresets() { try { localStorage.setItem('ta_presets', JSON.stringify(P)); } catch {} }
 loadPresets();
@@ -487,9 +673,11 @@ function renderVorlagen() {
       </div><div class="row"><button class="x" data-vdel="${esc(m.id)}">Vorlage löschen</button></div></details>`).join('') || '<div class="empty">Keine Präparate gefunden.</div>';
   } else {
     const list = P.diseases.filter(d => !q || [d.name, d.symptome].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    $('vList').innerHTML = list.map(d => `<details class="tpl" data-id="${esc(d.id)}"${vOpen === d.id ? ' open' : ''}><summary><span>${esc(d.name)}<small>${esc((d.meds || []).map(id => medById(id)?.name).filter(Boolean).join(', ') || 'keine Präparate verknüpft')}</small></span></summary>
+    $('vList').innerHTML = list.map(d => `<details class="tpl" data-id="${esc(d.id)}"${vOpen === d.id ? ' open' : ''}><summary><span>${ampelDot(d.ampel)} ${esc(d.name)}<small>${d.ampel ? AMPEL[d.ampel].n + (d.ampel === 'gelb' ? ' · ' + (d.beobTage || 14) + ' Tage beobachten' : '') + ' · ' : ''}${esc((d.meds || []).map(id => medById(id)?.name).filter(Boolean).join(', ') || 'keine Präparate verknüpft')}</small></span></summary>
       <div class="grid2">
         ${vin(d.id, 'name', 'Name der Krankheit', d.name, 'text', ' class="wide"')}
+        <label>Ampel<select data-pv="${esc(d.id)}|ampel"><option value=""${d.ampel ? '' : ' selected'}>– nicht festgelegt –</option><option value="gruen"${d.ampel === 'gruen' ? ' selected' : ''}>🟢 Grün – zu Hause päppeln</option><option value="gelb"${d.ampel === 'gelb' ? ' selected' : ''}>🟡 Gelb – beobachten, dann ggf. Tierarzt</option><option value="rot"${d.ampel === 'rot' ? ' selected' : ''}>🔴 Rot – direkt zum Tierarzt</option></select></label>
+        ${d.ampel === 'gelb' ? vin(d.id, 'beobTage', 'Beobachtungszeit in Tagen', d.beobTage || 14, 'number') : '<span></span>'}
         <label class="wide">Befund in der Akte ankreuzen<select data-pv="${esc(d.id)}|finding"><option value="">– keiner –</option>${FINDINGS.map(f => `<option${d.finding === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
         ${varea(d.id, 'symptome', 'Typische Symptome', d.symptome, ' class="wide"')}${varea(d.id, 'massnahmen', 'Maßnahmen / Pflege', d.massnahmen, ' class="wide"')}
       </div>
@@ -504,7 +692,7 @@ $('vList').addEventListener('input', e => {
   const [id, f] = k.split('|'), item = (vTab === 'meds' ? P.meds : P.diseases).find(x => x.id === id); if (!item) return;
   let v = e.target.value;
   if (f === 'rx') v = v === '1';
-  if (f === 'days') v = parseInt(v, 10) || '';
+  if (f === 'days' || f === 'beobTage') v = parseInt(v, 10) || '';
   if (f === 'times') v = v.split(/[,;\s]+/).filter(x => /^\d{1,2}[:.]\d{2}$/.test(x)).map(x => x.replace('.', ':').padStart(5, '0'));
   item[f] = v; savePresets();
 });
@@ -524,7 +712,7 @@ $('vList').addEventListener('click', e => {
 $('vNew').addEventListener('click', () => {
   const id = 'u-' + uid();
   if (vTab === 'meds') P.meds.push({ id, name: 'Neues Präparat', wirkstoff: '', wirkung: '', verabreichung: '', dose: '', times: ['08:00'], days: 5, rx: false, note: '' });
-  else P.diseases.push({ id, name: 'Neue Krankheit', finding: '', symptome: '', massnahmen: '', meds: [] });
+  else P.diseases.push({ id, name: 'Neue Krankheit', finding: '', symptome: '', massnahmen: '', meds: [], ampel: '', beobTage: 14 });
   savePresets(); vOpen = id; $('vQ').value = ''; renderVorlagen();
   const el = $('vList').querySelector(`[data-id="${id}"] input`); el?.focus(); el?.select(); el?.scrollIntoView({ block: 'center' });
 });
@@ -567,9 +755,9 @@ $('fileRestore').addEventListener('change', async e => {
   e.target.value = '';
 });
 $('btnCsv').addEventListener('click', () => {
-  const head = ['Fallnummer', 'Name', 'Ringnummer', 'Geschlecht', 'Alter', 'Aufnahme', 'Fundort', 'Befund', 'Diagnose', 'Status', 'Ausgang am', 'Bemerkung', 'Gewicht erste', 'Gewicht letzte', 'Medikamente'];
+  const head = ['Fallnummer', 'Name', 'Ringnummer', 'Geschlecht', 'Alter', 'Aufnahme', 'Fundort', 'Ampel', 'Befund', 'Diagnose', 'Status', 'Ausgang am', 'Bemerkung', 'Gewicht erste', 'Gewicht letzte', 'Medikamente'];
   const q = v => '"' + String(v ?? '').replace(/"/g, '""').replace(/\n/g, ' ') + '"';
-  const rows = CASES.map(c => { const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d)); return [c.nr, c.name, c.ring, c.sex, c.age, fmtD(c.admitted), c.foundPlace, [...(c.findings || []), c.findingsText].filter(Boolean).join('; '), c.vet?.diagnosis, STATUS[c.status], fmtD(c.outDate), c.outNote, ws[0]?.g, ws[ws.length - 1]?.g, (c.meds || []).map(m => m.name).join('; ')]; });
+  const rows = CASES.map(c => { const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d)); return [c.nr, c.name, c.ring, c.sex, c.age, fmtD(c.admitted), c.foundPlace, AMPEL[ampelOf(c).k]?.n || '', [...(c.findings || []), c.findingsText].filter(Boolean).join('; '), c.vet?.diagnosis, STATUS[c.status], fmtD(c.outDate), c.outNote, ws[0]?.g, ws[ws.length - 1]?.g, (c.meds || []).map(m => m.name).join('; ')]; });
   download('taubenakte-uebersicht-' + today() + '.csv', '﻿' + [head, ...rows].map(r => r.map(q).join(';')).join('\r\n'), 'text/csv');
 });
 

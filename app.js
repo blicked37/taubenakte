@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '6.1 (19.12.2026)';
+const VERSION = '7 (19.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben', euthanasiert: 'Euthanasiert' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -140,7 +140,7 @@ try { history.replaceState({ root: 1 }, ''); history.pushState({ pg: 'heute' }, 
 let backAt = 0;
 window.addEventListener('popstate', e => {
   const st = e.state || {};
-  if (!$('zoom').hidden) { $('zoom').hidden = true; try { history.pushState({ pg: cur, id: openId }, ''); } catch {} return; }
+  if (!$('zoom').hidden) { hideZoom(); try { history.pushState({ pg: cur, id: openId }, ''); } catch {} return; }
   if (!$('mapSheet').hidden) { closeMap(true); return; }
   if (st.root) { if (Date.now() - backAt < 2000) { history.back(); return; } backAt = Date.now(); try { history.pushState({ pg: cur, id: openId }, ''); } catch {} toast('Zum Schließen nochmal zurückwischen.'); return; }
   if (st.pg === 'akte' && st.id) { openCase(st.id, true); return; }
@@ -202,10 +202,17 @@ function renderList() {
 }
 for (const id of ['caseList', 'recent', 'ampelToday']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b) openCase(b.dataset.open); });
 const urls = new Map();
-function coverOf(c, photos) { return photos.find(p => p.id === c.cover) || photos[0] || null; }
+const isVid = p => p.kind === 'video' || String(p.blob?.type || '').startsWith('video/');
+const mb = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: n < 10485760 ? 1 : 0 }) + ' MB';
+const mediaThumb = p => isVid(p)
+  ? `<span class="lm vid"><video src="${blobUrl(p)}#t=0.1" preload="metadata" muted playsinline data-zoomv="${esc(p.id)}"></video><span class="play" aria-hidden="true">▶</span></span>`
+  : `<span class="lm"><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"></span>`;
+const ATTACH = `<span class="attach"><button class="small" data-att="photo" aria-label="Foto aufnehmen">📷</button><button class="small" data-att="video" aria-label="Video aufnehmen">🎥</button><button class="small" data-att="lib" aria-label="Aus Galerie anhängen">🖼</button></span>`;
+const logDraft = {}, logPending = {};
+function coverOf(c, photos) { const imgs = photos.filter(p => !isVid(p)); return imgs.find(p => p.id === c.cover) || imgs[0] || null; }
 let coverNext = false;
 async function openCoverSheet(c) {
-  const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
+  const photos = (await photosOf(c.id)).filter(p => !isVid(p)).sort((a, b) => a.created - b.created);
   if (!photos.length) { coverNext = true; $('photoIn').click(); return; }
   const cur = coverOf(c, photos);
   const sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'coverSheet';
@@ -278,7 +285,7 @@ function secHint(c, k, ws, photos) {
     case 'meds': { const n = (c.meds || []).filter(m => medActive(m)).length; return n ? n + ' laufend' : ''; }
     case 'gewicht': return ws.length ? ws[ws.length - 1].g + ' g am ' + fmtD(ws[ws.length - 1].d) : '';
     case 'log': return (c.log || []).length ? (c.log.length + ' Einträge') : '';
-    case 'fotos': return photos.length ? photos.length + ' Fotos' : '';
+    case 'fotos': { const v = photos.filter(isVid).length, f = photos.length - v; return [f ? f + ' Foto' + (f > 1 ? 's' : '') : '', v ? v + ' Video' + (v > 1 ? 's' : '') : ''].filter(Boolean).join(', '); }
     case 'status': return STATUS[c.status] || '';
     default: return '';
   }
@@ -305,8 +312,11 @@ async function renderCase(c) {
         <label>Hinweis<input id="mNote" placeholder="z. B. mit Futter"></label>
       </div><div class="row"><button class="acc" id="mAdd">Hinzufügen</button></div></details></details>`,
     log: `  <details class="box sec" data-sec="log"${secO(c,'log')}><summary><h3>Verlauf / Tagebuch<small class="muted sechint">${secHint(c,'log',ws,photos)}</small></h3></summary>
-    <div class="row"><textarea id="lT" placeholder="Was ist heute passiert? z. B. frisst selbstständig, Kot normal" style="flex:1 1 100%"></textarea><input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
-    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}</span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></div>`).join('')}</div></details>`,
+    <div class="row"><textarea id="lT" placeholder="Was ist heute passiert? z. B. frisst selbstständig, Kot normal" style="flex:1 1 100%">${esc(logDraft[c.id] || '')}</textarea>
+      ${(() => { const pid = logPending[c.id], pm = pid ? photos.filter(p => p.logId === pid) : []; return pm.length ? `<div class="lmedia" style="flex:1 1 100%">${pm.map(mediaThumb).join('')}<span class="muted">wird an den Eintrag gehängt</span></div>` : ''; })()}
+      <span class="muted" style="font-size:13px">Anhängen:</span><span data-logatt="new">${ATTACH}</span>
+      <input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
+    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => { const lm = photos.filter(p => p.logId === l.id); return `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}${lm.length ? `<div class="lmedia">${lm.map(mediaThumb).join('')}</div>` : ''}</span><span class="lact"><span data-logatt="${esc(l.id)}"><button class="x" data-attmenu="1" aria-label="Foto oder Video anhängen">📎</button></span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></span></div>`; }).join('')}</div></details>`,
     gewicht: `  <details class="box sec" data-sec="gewicht"${secO(c,'gewicht')}><summary><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span><small class="muted sechint">${secHint(c,'gewicht',ws,photos)}</small></h3></summary>
     ${ws.length > 1 ? chartSVG(ws) : ''}
     <div class="row"><input id="wG" type="number" inputmode="decimal" min="1" placeholder="Gewicht in g" style="flex:1 1 8em"><input id="wD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="wAdd">Eintragen</button></div>
@@ -336,14 +346,18 @@ async function renderCase(c) {
     ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
     ${inp('finder.mail', 'E-Mail', 'email')}${inp('finder.note', 'Notiz (z. B. möchte Rückmeldung)')}
   </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>`,
-    fotos: `  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
-    <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen</button><button class="acc" id="pLib">🖼 Aus Galerie wählen</button></div>
-    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button><button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
+    fotos: `  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos & Videos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
+    <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen</button><button class="acc" id="vAdd">🎥 Video aufnehmen</button><button class="acc" id="pLib">🖼 Aus Galerie wählen</button></div>
+    <p class="muted" style="margin:6px 0 0">Tipp: Kurze Videos (10–30 Sekunden) reichen, um Bewegungen wie Kopfverdrehen oder Kreiseln festzuhalten – lange Videos brauchen viel Speicher.</p>
+    <div class="photos">${photos.map(p => isVid(p)
+      ? `<figure class="vid"><video src="${blobUrl(p)}#t=0.1" preload="metadata" muted playsinline data-zoomv="${esc(p.id)}"></video><span class="play" aria-hidden="true">▶</span><figcaption>${esc(fmtD(p.date))}${p.blob?.size ? ' · ' + mb(p.blob.size) : ''}${p.logId ? ' · 📝' : ''}</figcaption><button data-dp="${esc(p.id)}" aria-label="Video löschen">✕</button></figure>`
+      : `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}${p.logId ? ' · 📝' : ''}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button><button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
     status: `  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
     ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>`,
     export: `  <details class="box sec" data-sec="export"${secO(c,'export')}><summary><h3>Fallakte exportieren<small class="muted sechint">${secHint(c,'export',ws,photos)}</small></h3></summary>
     <label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" id="exFinder" style="width:22px;min-height:22px"> Finder-Kontakt mit exportieren</label>
+    ${photos.some(isVid) ? `<label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;margin-top:6px"><input type="checkbox" id="exVideos" style="width:22px;min-height:22px"> Videos in die HTML-Datei packen (${mb(photos.filter(isVid).reduce((s, p) => s + (p.blob?.size || 0), 0))} – Datei wird entsprechend groß)</label>` : ''}
     <div class="row"><button class="go" id="exPrint">Drucken / als PDF speichern</button><button id="exFile">Als Datei speichern (HTML)</button></div>
     <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>`
   };
@@ -387,6 +401,7 @@ $('pg-akte').addEventListener('click', e => { if (e.target.closest('#allOpen')) 
 /* Felder speichern sich selbst */
 let st;
 $('pg-akte').addEventListener('input', e => {
+  if (e.target.id === 'lT' && curCase) logDraft[curCase.id] = e.target.value;
   const f = e.target.dataset.f; if (!f || !curCase) return;
   set(curCase, f, e.target.value);
   if (f === 'name') { const h = $('pg-akte').querySelector('h2'); if (h) h.textContent = e.target.value || 'ohne Namen'; }
@@ -468,18 +483,30 @@ $('pg-akte').addEventListener('click', async e => {
     await saveCase(c); await load(); renderCase(c); toast(g + ' g eingetragen.'); return;
   }
   if (t.dataset.dw) { if (!confirmTwice(t)) return; c.weights = c.weights.filter(w => w.id !== t.dataset.dw); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.dataset.attmenu) { const box = t.closest('[data-logatt]'); box.innerHTML = ATTACH; return; }
+  if (t.dataset.att) {
+    const box = t.closest('[data-logatt]'); let lid = box.dataset.logatt;
+    if (lid === 'new') { lid = logPending[c.id] || (logPending[c.id] = uid()); logDraft[c.id] = $('lT').value; }
+    attachLog = lid;
+    $({ photo: 'photoIn', video: 'videoIn', lib: 'photoLib' }[t.dataset.att]).click(); return;
+  }
   if (id === 'lAdd') {
-    const text = $('lT').value.trim(); if (!text) { $('lT').focus(); return; }
-    c.log = c.log || []; c.log.push({ id: uid(), d: $('lD').value || today(), t: text, created: Date.now() });
+    const text = $('lT').value.trim(), pid = logPending[c.id];
+    const hasMedia = pid && (await photosOf(c.id)).some(p => p.logId === pid);
+    if (!text && !hasMedia) { $('lT').focus(); return; }
+    c.log = c.log || []; c.log.push({ id: pid || uid(), d: $('lD').value || today(), t: text || (hasMedia ? 'Foto/Video' : ''), created: Date.now() });
+    delete logPending[c.id]; delete logDraft[c.id];
     await saveCase(c); await load(); renderCase(c); return;
   }
   if (t.dataset.dl) { if (!confirmTwice(t)) return; c.log = c.log.filter(l => l.id !== t.dataset.dl); await saveCase(c); await load(); renderCase(c); return; }
   if (id === 'pAdd') { $('photoIn').click(); return; }
   if (id === 'pLib') { $('photoLib').click(); return; }
+  if (id === 'vAdd') { $('videoIn').click(); return; }
+  if (t.dataset.zoomv) { const p = (await photosOf(c.id)).find(x => x.id === t.dataset.zoomv); if (!p) return; $('zoomImg').hidden = true; const v = $('zoomVid'); v.hidden = false; v.src = blobUrl(p); v.play().catch(() => {}); $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
   if (t.closest('#coverBtn')) { openCoverSheet(c); return; }
   if (t.dataset.cover) { c.cover = t.dataset.cover; await saveCase(c); await load(); renderCase(c); toast('Profilbild geändert.'); return; }
   if (t.dataset.dp) { if (!confirmTwice(t)) return; await delPhoto(t.dataset.dp); renderCase(c); return; }
-  if (t.dataset.zoom) { $('zoomImg').src = t.src; $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
+  if (t.dataset.zoom) { $('zoomVid').hidden = true; $('zoomImg').hidden = false; $('zoomImg').src = t.src; $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
   if (id === 'exPrint') return exportCase(c, 'print');
   if (id === 'exFile') return exportCase(c, 'file');
   if (id === 'btnDel') {
@@ -577,34 +604,50 @@ function confirmTwice(b, label = 'Wirklich?') {
   setTimeout(() => { delete b.dataset.sure; b.textContent = old; b.classList.remove('danger'); }, 3000);
   return false;
 }
-$('zoom').addEventListener('click', () => history.state?.zoom ? history.back() : ($('zoom').hidden = true));
+function hideZoom() { const v = $('zoomVid'); try { v.pause(); } catch {} v.removeAttribute('src'); v.load(); $('zoom').hidden = true; }
+$('zoom').addEventListener('click', e => { if (e.target.id === 'zoomVid') return; history.state?.zoom ? history.back() : hideZoom(); });
+$('zoomClose').addEventListener('click', e => { e.stopPropagation(); history.state?.zoom ? history.back() : hideZoom(); });
 
 /* Fotos: verkleinern und speichern */
+let attachLog = null;
 async function onPhotos(e) {
   const c = curCase; if (!c) return;
+  const logId = attachLog; attachLog = null;
+  const extra = logId ? { logId } : {};
+  let nv = 0, nf = 0;
   for (const f of e.target.files) {
+    if (String(f.type).startsWith('video/')) {
+      if (f.size > 150 * 1048576 && !confirm(`Das Video ist ${mb(f.size)} groß. Trotzdem speichern? (Kürzere Videos sparen Speicher.)`)) continue;
+      try { await savePhoto({ id: uid(), caseId: c.id, date: today(), created: Date.now(), blob: f, kind: 'video', ...extra }); nv++; }
+      catch { toast('Das Video konnte nicht gespeichert werden – vielleicht ist der Speicher voll.'); }
+      continue;
+    }
     try {
       const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
       const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
       cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
       cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
       const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .82));
-      const pid = uid(); await savePhoto({ id: pid, caseId: c.id, date: today(), created: Date.now(), blob });
+      const pid = uid(); await savePhoto({ id: pid, caseId: c.id, date: today(), created: Date.now(), blob, ...extra });
       if (coverNext) { c.cover = pid; coverNext = false; }
+      nf++;
     } catch { toast('Ein Foto konnte nicht gelesen werden.'); }
   }
-  const n = e.target.files.length;
-  coverNext = false; e.target.value = ''; await saveCase(c); await load(); renderCase(c); toast(n > 1 ? n + ' Fotos gespeichert.' : 'Foto gespeichert.');
+  coverNext = false; e.target.value = ''; await saveCase(c); await load(); renderCase(c);
+  if (nf || nv) toast([nf ? nf + ' Foto' + (nf > 1 ? 's' : '') : '', nv ? nv + ' Video' + (nv > 1 ? 's' : '') : ''].filter(Boolean).join(' und ') + ' gespeichert.');
 }
 $('photoIn').addEventListener('change', onPhotos);
 $('photoLib').addEventListener('change', onPhotos);
+$('videoIn').addEventListener('change', onPhotos);
+for (const id of ['photoIn', 'photoLib', 'videoIn']) $(id).addEventListener('cancel', () => { attachLog = null; });
 
 /* ================= Fallakte exportieren ================= */
 const blobToData = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
-async function caseDocument(c, withFinder) {
+async function caseDocument(c, withFinder, withVideos) {
   const org = settings().org || 'Taubenhilfe';
-  const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
-  const imgs = await Promise.all(photos.map(async p => ({ src: await blobToData(p.blob), d: p.date })));
+  const all = (await photosOf(c.id)).sort((a, b) => a.created - b.created), photos = all.filter(p => !isVid(p)), vids = all.filter(isVid);
+  const imgs = await Promise.all(photos.map(async p => ({ src: await blobToData(p.blob), d: p.date, logId: p.logId })));
+  const vdat = withVideos ? await Promise.all(vids.map(async p => ({ src: await blobToData(p.blob), d: p.date }))) : [];
   const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d));
   const row = (k, v) => v ? `<tr><th>${esc(k)}</th><td>${esc(v).replace(/\n/g, '<br>')}</td></tr>` : '';
   return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fallakte ${esc(c.nr)} ${esc(c.name)}</title>
@@ -614,6 +657,8 @@ table{border-collapse:collapse;width:100%}th{text-align:left;width:34%;color:#5f
 .tbl td,.tbl th{border-bottom:1px solid #e1e5eb;padding:5px 6px;width:auto}.tbl th{color:#3f5873}
 .imgs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.imgs figure{margin:0}.imgs img{width:100%;border-radius:6px}.imgs figcaption{font-size:11px;color:#5f6b7b}
 .st{display:inline-block;background:#2f8f83;color:#fff;border-radius:99px;padding:2px 10px;font-weight:700;font-size:13px}svg{width:100%;height:160px}svg text{font-size:11px;fill:#5f6b7b}
+.limgs{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.limgs img{width:90px;height:90px;object-fit:cover;border-radius:6px}
+.vids{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.vids figure{margin:0}.vids video{width:100%;border-radius:6px;background:#000}.vids figcaption{font-size:11px;color:#5f6b7b}.pnote{font-size:11px;color:#8a95a3}@media print{.vids{display:none}}
 .foot{margin-top:28px;color:#8a95a3;font-size:11px;border-top:1px solid #e1e5eb;padding-top:6px}@media print{body{margin:0}h2{break-after:avoid}.imgs{break-inside:avoid}}</style></head><body>
 <div class="head"><div><h1>Fallakte ${esc(c.nr)}${c.name ? ' – ' + esc(c.name) : ''}</h1><span class="st">${esc(STATUS[c.status])}</span></div><div class="org">${esc(org)}<br>erstellt ${new Date().toLocaleDateString('de-DE')}</div></div>
 <h2>Taube</h2><table>${row('Name', c.name)}${row('Fallnummer', c.nr)}${row('Ringnummer', c.ring)}${row('Geschlecht', c.sex !== 'unbekannt' ? c.sex : '')}${row('Alter', c.age !== 'unbekannt' ? c.age : '')}${row('Farbe / Merkmale', c.color)}</table>
@@ -622,13 +667,14 @@ ${withFinder && (c.finder?.name || c.finder?.phone || c.finder?.mail) ? `<h2>Fin
 <h2>Befund</h2><table>${(() => { const a = ampelOf(c); return a.k ? row('Ampel', AMPEL[a.k].n + ' – ' + AMPEL[a.k].d + (a.k === 'gelb' ? ' Beobachtung ' + a.days + ' Tage ab ' + fmtD(a.start) + '.' : '')) : ''; })()}${row('Tierarzt-Entscheidung', c.vetDecision ? [fmtD(c.vetDecision.date), c.vetDecision.text].filter(Boolean).join(': ') : '')}${row('Befund bei Aufnahme', (c.findings || []).join(', '))}${row('Beschreibung', c.findingsText)}${row('Tierarzt', c.vet?.name)}${row('Tierarzttermin', fmtD(c.vet?.date))}${row('Diagnose', c.vet?.diagnosis)}</table>
 ${(c.meds || []).length ? `<h2>Medikamente & Behandlung</h2><table class="tbl"><tr><th>Mittel</th><th>Dosis</th><th>Zeiten</th><th>Zeitraum</th><th>gegeben</th></tr>${c.meds.map(m => `<tr><td>${esc(m.name)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${esc(m.dose)}</td><td>${esc((m.times || []).join(', '))}</td><td>${esc(fmtD(m.start))}${m.end ? ' – ' + esc(fmtD(m.end)) : ' – laufend'}</td><td>${Object.keys(m.given || {}).length}×</td></tr>`).join('')}</table>` : ''}
 ${ws.length ? `<h2>Gewicht</h2>${ws.length > 1 ? chartSVG(ws) : ''}<table class="tbl"><tr><th>Datum</th><th>Gewicht</th></tr>${ws.map(w => `<tr><td>${esc(fmtD(w.d))}</td><td>${esc(w.g)} g</td></tr>`).join('')}</table>` : ''}
-${(c.log || []).length ? `<h2>Verlauf</h2><table class="tbl">${c.log.slice().sort((a, b) => a.d.localeCompare(b.d) || a.created - b.created).map(l => `<tr><td style="width:22%;white-space:nowrap">${esc(fmtD(l.d))}</td><td>${esc(l.t).replace(/\n/g, '<br>')}</td></tr>`).join('')}</table>` : ''}
+${(c.log || []).length ? `<h2>Verlauf</h2><table class="tbl">${c.log.slice().sort((a, b) => a.d.localeCompare(b.d) || a.created - b.created).map(l => `<tr><td style="width:22%;white-space:nowrap">${esc(fmtD(l.d))}</td><td>${esc(l.t).replace(/\n/g, '<br>')}${imgs.some(i => i.logId === l.id) ? `<div class="limgs">${imgs.filter(i => i.logId === l.id).map(i => `<img src="${i.src}" alt="">`).join('')}</div>` : ''}${vids.some(v => v.logId === l.id) ? `<br><small>🎥 ${vids.filter(v => v.logId === l.id).length} Video(s) in der App</small>` : ''}</td></tr>`).join('')}</table>` : ''}
 <h2>Ausgang</h2><table>${row('Status', STATUS[c.status])}${row('Datum', fmtD(c.outDate))}${row('Wohin / Bemerkung', c.outNote)}${row('Notizen', c.notes)}</table>
 ${imgs.length ? `<h2>Fotos</h2><div class="imgs">${imgs.map(i => `<figure><img src="${i.src}" alt=""><figcaption>${esc(fmtD(i.d))}</figcaption></figure>`).join('')}</div>` : ''}
+${vids.length ? `<h2>Videos</h2>${vdat.length ? `<div class="vids">${vdat.map(v => `<figure><video controls playsinline src="${v.src}"></video><figcaption>${esc(fmtD(v.d))}</figcaption></figure>`).join('')}</div><p class="pnote">Videos lassen sich nur in der HTML-Datei abspielen, nicht auf Papier.</p>` : `<p>${vids.length} Video${vids.length > 1 ? 's' : ''} in der App gespeichert (${vids.map(v => esc(fmtD(v.date))).join(', ')}).</p>`}` : ''}
 <div class="foot">Fallakte erstellt mit der Taubenakte-App · ${esc(org)}</div></body></html>`;
 }
 async function exportCase(c, mode) {
-  const html = await caseDocument(c, $('exFinder')?.checked);
+  const html = await caseDocument(c, $('exFinder')?.checked, mode === 'file' && $('exVideos')?.checked);
   if (mode === 'file') {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     a.download = ('Fallakte_' + c.nr + (c.name ? '_' + c.name : '')).replace(/[^\wäöüÄÖÜß.-]+/g, '_') + '.html';
@@ -730,15 +776,25 @@ function medFromPreset(pm, start = today()) {
 }
 
 /* ================= Daten ================= */
-function renderDaten() { $('setOrg').value = settings().org || ''; $('setPrefix').value = settings().prefix || ''; $('ver').textContent = 'Version ' + VERSION; }
+async function showStorage() {
+  try {
+    const all = await allPhotos(), v = all.filter(isVid), vs = v.reduce((s, p) => s + (p.blob?.size || 0), 0), fs = all.filter(p => !isVid(p)).reduce((s, p) => s + (p.blob?.size || 0), 0);
+    const est = await navigator.storage?.estimate?.();
+    $('storeInfo').textContent = `Fotos: ${mb(fs)} · Videos: ${v.length} (${mb(vs)})` + (est?.quota ? ` · frei auf diesem Gerät für die App: ca. ${mb(Math.max(0, est.quota - est.usage))}` : '');
+    $('bkVideosL').hidden = !v.length; $('bkVideosS').textContent = mb(vs);
+  } catch {}
+}
+function renderDaten() { showStorage(); $('setOrg').value = settings().org || ''; $('setPrefix').value = settings().prefix || ''; $('ver').textContent = 'Version ' + VERSION; }
 $('setOrg').addEventListener('input', e => setSetting('org', e.target.value));
 $('setPrefix').addEventListener('input', e => setSetting('prefix', e.target.value));
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); }
 $('btnBackup').addEventListener('click', async () => {
   $('ioMsg').textContent = 'Sicherung wird erstellt …';
-  const photos = await Promise.all((await allPhotos()).map(async p => ({ id: p.id, caseId: p.caseId, date: p.date, created: p.created, data: await blobToData(p.blob) })));
+  const withV = $('bkVideos').checked, list = (await allPhotos()).filter(p => withV || !isVid(p));
+  const photos = await Promise.all(list.map(async p => ({ id: p.id, caseId: p.caseId, date: p.date, created: p.created, kind: isVid(p) ? 'video' : undefined, logId: p.logId, data: await blobToData(p.blob) })));
   download('taubenakte-sicherung-' + today() + '.json', JSON.stringify({ app: 'taubenakte', version: 2, datum: new Date().toISOString(), settings: settings(), presets: P, cases: CASES, photos }), 'application/json');
-  $('ioMsg').textContent = CASES.length + ' Akten und ' + photos.length + ' Fotos gesichert (Ordner „Downloads“).';
+  const nv = photos.filter(p => p.kind === 'video').length;
+  $('ioMsg').textContent = CASES.length + ' Akten, ' + (photos.length - nv) + ' Fotos' + (nv ? ' und ' + nv + ' Videos' : '') + ' gesichert (Ordner „Downloads“).';
   try { localStorage.setItem('ta_lastbackup', today()); } catch {}
 });
 $('fileRestore').addEventListener('change', async e => {
@@ -748,9 +804,9 @@ $('fileRestore').addEventListener('change', async e => {
     let n = 0, p = 0;
     for (const c of d.cases || []) { const ex = CASES.find(x => x.id === c.id); if (!ex || (c.updated || 0) > (ex.updated || 0)) { await tx('cases', 'readwrite', s => s.put(c)); n++; } }
     const have = new Set((await allPhotos()).map(x => x.id));
-    for (const ph of d.photos || []) if (!have.has(ph.id)) { const blob = await (await fetch(ph.data)).blob(); await savePhoto({ id: ph.id, caseId: ph.caseId, date: ph.date, created: ph.created, blob }); p++; }
+    for (const ph of d.photos || []) if (!have.has(ph.id)) { const blob = await (await fetch(ph.data)).blob(); await savePhoto({ id: ph.id, caseId: ph.caseId, date: ph.date, created: ph.created, blob, ...(ph.kind ? { kind: ph.kind } : {}), ...(ph.logId ? { logId: ph.logId } : {}) }); p++; }
     if (d.presets) { for (const m of d.presets.meds || []) if (!P.meds.some(x => x.id === m.id)) P.meds.push(m); for (const x of d.presets.diseases || []) if (!P.diseases.some(y => y.id === x.id)) P.diseases.push(x); savePresets(); }
-    await load(); $('ioMsg').textContent = n + ' Akten und ' + p + ' Fotos übernommen.';
+    await load(); $('ioMsg').textContent = n + ' Akten und ' + p + ' Fotos/Videos übernommen.';
   } catch { $('ioMsg').textContent = 'Die Datei ist keine Taubenakte-Sicherung.'; }
   e.target.value = '';
 });

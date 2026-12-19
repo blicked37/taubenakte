@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '7.1 (19.12.2026)';
+const VERSION = '8 (19.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben', euthanasiert: 'Euthanasiert' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -265,9 +265,16 @@ async function openCase(id, fromHistory) {
   await renderCase(c);
   window.scrollTo(0, 0);
 }
-const inp = (path, label, type = 'text', extra = '') => `<label${extra}>${label}<input data-f="${path}" type="${type}" value="${esc(get(curCase, path))}"></label>`;
-const area = (path, label, extra = '') => `<label${extra}>${label}<textarea data-f="${path}">${esc(get(curCase, path))}</textarea></label>`;
-const sel = (path, label, opts, extra = '') => `<label${extra}>${label}<select data-f="${path}">${opts.map(([v, t]) => `<option value="${esc(v)}"${get(curCase, path) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+/* ================= Übergabe & Sperre ================= */
+const LOCK_FIELDS = ['name', 'nr', 'ring', 'color', 'sex', 'age', 'species', 'speciesOther', 'admitted', 'admittedTime', 'foundPlace', 'foundCircumstances', 'finder.name', 'finder.phone', 'finder.mail', 'finder.note', 'findingsText', 'vet.name', 'vet.date', 'vet.diagnosis', 'notes'];
+const isLocked = (c, path) => !!c?.locked?.fields?.includes(path);
+const me = () => (settings().person || settings().org || '').trim();
+const lockTag = by => `<span class="lockt" title="Von der vorherigen Pflegestelle – nicht änderbar">🔒${by ? ' ' + esc(by) : ''}</span>`;
+const byWho = x => x.lock ? lockTag(x.lock) : '';
+const inpL = (path, label, extra) => `<label${extra}>${label} 🔒<input type="text" value="${esc(get(curCase, path))}" readonly class="lockedf" title="Von der vorherigen Pflegestelle übernommen – nicht änderbar"></label>`;
+const inp = (path, label, type = 'text', extra = '') => isLocked(curCase, path) ? inpL(path, label, extra) : `<label${extra}>${label}<input data-f="${path}" type="${type}" value="${esc(get(curCase, path))}"></label>`;
+const area = (path, label, extra = '') => isLocked(curCase, path) ? `<label${extra}>${label} 🔒<textarea readonly class="lockedf">${esc(get(curCase, path))}</textarea></label>` : `<label${extra}>${label}<textarea data-f="${path}">${esc(get(curCase, path))}</textarea></label>`;
+const sel = (path, label, opts, extra = '') => isLocked(curCase, path) ? inpL(path, label, extra) : `<label${extra}>${label}<select data-f="${path}">${opts.map(([v, t]) => `<option value="${esc(v)}"${get(curCase, path) === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 function get(o, path) { return path.split('.').reduce((a, k) => a?.[k], o) ?? ''; }
 function set(o, path, v) { const ks = path.split('.'), last = ks.pop(); const t = ks.reduce((a, k) => a[k] = a[k] || {}, o); t[last] = v; }
 let curCase = null;
@@ -318,23 +325,23 @@ async function renderCase(c) {
       ${(() => { const pid = logPending[c.id], pm = pid ? photos.filter(p => p.logId === pid) : []; return pm.length ? `<div class="lmedia" style="flex:1 1 100%">${pm.map(mediaThumb).join('')}<span class="muted">wird an den Eintrag gehängt</span></div>` : ''; })()}
       <span class="muted" style="font-size:13px">Anhängen:</span><span data-logatt="new">${ATTACH}</span>
       <input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
-    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => { const lm = photos.filter(p => p.logId === l.id); return `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}${lm.length ? `<div class="lmedia">${lm.map(mediaThumb).join('')}</div>` : ''}</span><span class="lact"><span data-logatt="${esc(l.id)}"><button class="x" data-attmenu="1" aria-label="Foto oder Video anhängen">📎</button></span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></span></div>`; }).join('')}</div></details>`,
+    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => { const lm = photos.filter(p => p.logId === l.id); return `<div class="li${l.lock ? ' locked' : ''}"><span><small>${esc(fmtD(l.d))}${l.by && !l.lock ? ' · ' + esc(l.by) : ''} ${byWho(l)}</small><br>${esc(l.t).replace(/\n/g, '<br>')}${lm.length ? `<div class="lmedia">${lm.map(mediaThumb).join('')}</div>` : ''}</span><span class="lact"><span data-logatt="${esc(l.id)}"><button class="x" data-attmenu="1" aria-label="Foto oder Video anhängen">📎</button></span>${l.lock ? '' : `<button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button>`}</span></div>`; }).join('')}</div></details>`,
     gewicht: `  <details class="box sec" data-sec="gewicht"${secO(c,'gewicht')}><summary><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span><small class="muted sechint">${secHint(c,'gewicht',ws,photos)}</small></h3></summary>
     ${ws.length > 1 ? chartSVG(ws) : ''}
     <div class="row"><input id="wG" type="number" inputmode="decimal" min="1" placeholder="Gewicht in g" style="flex:1 1 8em"><input id="wD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="wAdd">Eintragen</button></div>
-    <div class="list">${ws.slice().reverse().map(w => `<div class="li"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''}</small></span><button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button></div>`).join('')}</div></details>`,
+    <div class="list">${ws.slice().reverse().map(w => `<div class="li${w.lock ? ' locked' : ''}"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''} ${byWho(w)}</small></span>${w.lock ? '<span></span>' : `<button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button>`}</div>`).join('')}</div></details>`,
     befund: `  <details class="box sec" data-sec="befund"${secO(c,'befund')}><summary><h3>Befund bei Aufnahme<small class="muted sechint">${secHint(c,'befund',ws,photos)}</small></h3></summary>
     <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
     <div id="dInfo" class="medinfo" hidden></div>
     <div class="grid2" style="margin-bottom:12px"><label>Ampel des Falls<select id="ampSel"><option value=""${c.ampel ? '' : ' selected'}>automatisch aus Befund${ampelAuto(c).k ? ' (' + AMPEL[ampelAuto(c).k].n + ')' : ''}</option>${Object.entries(AMPEL).map(([k, x]) => `<option value="${k}"${c.ampel === k ? ' selected' : ''}>${x.n} – ${k === 'gruen' ? 'zu Hause päppeln' : k === 'gelb' ? 'beobachten' : 'direkt zum Tierarzt'}</option>`).join('')}</select></label>
       ${c.ampel === 'gelb' ? `<label>Beobachtungszeit in Tagen<input id="ampDays" type="number" min="1" inputmode="numeric" value="${esc(c.ampelTage || ampelAuto(c).days)}"></label>` : ''}</div>
-    <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
+    <div class="chips" id="chips">${FINDINGS.map(f => { const lk = (c.locked?.findings || []).includes(f); return `<label${lk ? ' class="lockedc" title="Von der vorherigen Pflegestelle – nicht änderbar"' : ''}><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}${lk ? ' disabled' : ''}>${esc(f)}${lk ? ' 🔒' : ''}</label>`; }).join('')}</div>
     <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
       ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
       ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></details>`,
     taube: `  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary>
     <div class="flabel muted" style="font-size:13px;margin-bottom:6px">Art</div>
-    <div class="chips" id="species">${SPECIES.map(s => `<label><input type="radio" name="species" value="${esc(s)}" ${c.species === s ? 'checked' : ''}>${esc(s)}</label>`).join('')}</div>
+    <div class="chips" id="species">${SPECIES.map(s => `<label><input type="radio" name="species" value="${esc(s)}" ${c.species === s ? 'checked' : ''}${isLocked(c, 'species') ? ' disabled' : ''}>${esc(s)}</label>`).join('')}${isLocked(c, 'species') ? ' 🔒' : ''}</div>
     ${c.species === 'Sonstige' ? `<div class="grid2" style="margin-top:8px">${inp('speciesOther', 'Welche Art?', 'text', ' class="wide"')}</div>` : ''}
     <div class="grid2" style="margin-top:12px">
     ${inp('name', 'Name / Rufname')}${inp('nr', 'Fallnummer')}
@@ -346,7 +353,7 @@ async function renderCase(c) {
     ${inp('foundPlace', 'Fundort (Adresse/Beschreibung)', 'text', ' class="wide"')}
     ${area('foundCircumstances', 'Fundumstände', ' class="wide"')}
   </div>
-  <div class="row"><button class="acc" id="btnMap">🗺 Auf der Karte setzen</button><button id="btnGeo">📍 Aktueller Standort</button></div>
+  ${isLocked(c, 'foundPlace') ? '' : '<div class="row"><button class="acc" id="btnMap">🗺 Auf der Karte setzen</button><button id="btnGeo">📍 Aktueller Standort</button></div>'}
   ${map ? `<div class="row"><a href="${esc(map)}" target="_blank" rel="noopener">OpenStreetMap ↗</a><a href="https://www.google.com/maps/search/?api=1&amp;query=${c.foundLat},${c.foundLon}" target="_blank" rel="noopener">In Google Maps öffnen ↗</a><span class="muted">${c.foundLat}, ${c.foundLon}</span></div>` : ''}</details>`,
     finder: `  <details class="box sec" data-sec="finder"${secO(c,'finder')}><summary><h3>Finder / Abgabe durch<small class="muted sechint">${secHint(c,'finder',ws,photos)}</small></h3></summary><div class="grid2">
     ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
@@ -356,21 +363,26 @@ async function renderCase(c) {
     <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen</button><button class="acc" id="vAdd">🎥 Video aufnehmen</button><button class="acc" id="pLib">🖼 Aus Galerie wählen</button></div>
     <p class="muted" style="margin:6px 0 0">Tipp: Kurze Videos (10–30 Sekunden) reichen, um Bewegungen wie Kopfverdrehen oder Kreiseln festzuhalten – lange Videos brauchen viel Speicher.</p>
     <div class="photos">${photos.map(p => isVid(p)
-      ? `<figure class="vid"><video src="${blobUrl(p)}#t=0.1" preload="metadata" muted playsinline data-zoomv="${esc(p.id)}"></video><span class="play" aria-hidden="true">▶</span><figcaption>${esc(fmtD(p.date))}${p.blob?.size ? ' · ' + mb(p.blob.size) : ''}${p.logId ? ' · 📝' : ''}</figcaption><button data-dp="${esc(p.id)}" aria-label="Video löschen">✕</button></figure>`
-      : `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}${p.logId ? ' · 📝' : ''}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button><button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
+      ? `<figure class="vid"><video src="${blobUrl(p)}#t=0.1" preload="metadata" muted playsinline data-zoomv="${esc(p.id)}"></video><span class="play" aria-hidden="true">▶</span><figcaption>${esc(fmtD(p.date))}${p.blob?.size ? ' · ' + mb(p.blob.size) : ''}${p.logId ? ' · 📝' : ''}${p.lock ? ' · 🔒' : ''}</figcaption>${p.lock ? '' : `<button data-dp="${esc(p.id)}" aria-label="Video löschen">✕</button>`}</figure>`
+      : `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}${p.logId ? ' · 📝' : ''}${p.lock ? ' · 🔒' : ''}</figcaption>${p.lock ? '' : `<button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button>`}<button class="star${cover?.id === p.id ? ' on' : ''}" data-cover="${esc(p.id)}" aria-label="Als Profilbild verwenden">${cover?.id === p.id ? '★' : '☆'}</button></figure>`).join('')}</div></details>`,
     status: `  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
-    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>`,
+    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div>
+    ${custodyHTML(c)}</details>`,
     export: `  <details class="box sec" data-sec="export"${secO(c,'export')}><summary><h3>Fallakte exportieren<small class="muted sechint">${secHint(c,'export',ws,photos)}</small></h3></summary>
     <label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" id="exFinder" style="width:22px;min-height:22px"> Finder-Kontakt mit exportieren</label>
     ${photos.some(isVid) ? `<label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;margin-top:6px"><input type="checkbox" id="exVideos" style="width:22px;min-height:22px"> Videos in die HTML-Datei packen (${mb(photos.filter(isVid).reduce((s, p) => s + (p.blob?.size || 0), 0))} – Datei wird entsprechend groß)</label>` : ''}
     <div class="row"><button class="go" id="exPrint">Drucken / als PDF speichern</button><button id="exFile">Als Datei speichern (HTML)</button></div>
-    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>`
+    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p>
+    <h3 style="margin-top:16px">Akte an andere Pflegestelle übergeben</h3>
+    <p class="muted">Erzeugt eine Datei, die die neue Pflegestelle unter „Daten → Akte empfangen“ in ihre Taubenakte lädt. Alles, was bis jetzt eingetragen ist, ist dort gesperrt 🔒 und kann nicht geändert oder gelöscht werden – nur ergänzt.</p>
+    <div class="row"><button class="acc" id="btnHand">📤 Akte übergeben</button></div></details>`
   };
   $('pg-akte').innerHTML = `
   <div class="box${ampelOf(c).k ? ' amptop' : ''}" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center;${ampelOf(c).k ? '--ac:' + AMPEL[ampelOf(c).k].c : ''}">
     <button id="coverBtn" class="coverbtn" aria-label="Profilbild wählen"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${cover ? `background-image:url(${blobUrl(cover)})` : ''}">${cover ? '' : '🕊'}</span><span class="coveredit" aria-hidden="true">✎</span></button>
     <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
+      ${c.locked ? `<div class="muted" style="font-size:13px">🔒 übernommen${c.locked.by ? ' von ' + esc(c.locked.by) : ''}${c.locked.at ? ' am ' + esc(fmtD(c.locked.at)) : ''}${c.custody?.[0]?.by && c.custody[0].by !== c.locked.by ? ' · angelegt von ' + esc(c.custody[0].by) : ''}</div>` : ''}
       <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
   </div>
   <div class="box" id="ampelBox">${ampelBoxHTML(c)}</div>
@@ -378,15 +390,15 @@ async function renderCase(c) {
 
 ${secOrder(c).map(k => SECS[k]).join('')}
 
-  <div class="row" style="margin:18px 0 10px"><button class="danger" id="btnDel">Akte löschen</button></div>`;
+  <div class="row" style="margin:18px 0 10px">${c.locked ? '<p class="muted">🔒 Übernommene Akte – sie kann nicht gelöscht werden, damit die Daten der vorherigen Pflegestellen erhalten bleiben.</p>' : '<button class="danger" id="btnDel">Akte löschen</button>'}</div>`;
 }
 function medHTML(m) {
-  const d = today(), act = medActive(m, d), times = m.times?.length ? m.times : ['–'];
+  const d = today(), act = medActive(m, d), times = m.times?.length ? m.times : ['–'], lk = !!m.lock;
   const total = Object.keys(m.given || {}).length;
   return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="flex:1;min-width:0"><b>${esc(m.name)}</b>${m.rx ? ' <span class="badge rx">Rx</span>' : ''}<br>
-    <input data-mdose="${esc(m.id)}" value="${esc(m.dose || '')}" placeholder="Dosis eintragen (nach Tierarzt)" style="min-height:36px;margin:4px 0;width:100%;max-width:22em${m.dose ? '' : ';border-color:var(--hot)'}" aria-label="Dosis"><br>
+    ${lk ? `<span class="lockedv">${esc(m.dose || 'ohne Dosisangabe')}</span> ${lockTag(m.lock)}` : `<input data-mdose="${esc(m.id)}" value="${esc(m.dose || '')}" placeholder="Dosis eintragen (nach Tierarzt)" style="min-height:36px;margin:4px 0;width:100%;max-width:22em${m.dose ? '' : ';border-color:var(--hot)'}" aria-label="Dosis">`}<br>
     <small>${esc(m.start ? 'ab ' + fmtD(m.start) : '')}${m.end ? ' bis ' + esc(fmtD(m.end)) : ' · ohne Ende'}${m.note ? ' · ' + esc(m.note) : ''} · ${total}× gegeben</small></span>
-    <span><button class="x" data-endm="${esc(m.id)}">${m.end && m.end < d ? '' : 'beenden'}</button><button class="x" data-dm="${esc(m.id)}" aria-label="löschen">✕</button></span></div>
+    <span>${lk && m.end ? '' : `<button class="x" data-endm="${esc(m.id)}">${m.end && m.end < d ? '' : 'beenden'}</button>`}${lk ? '' : `<button class="x" data-dm="${esc(m.id)}" aria-label="löschen">✕</button>`}</span></div>
     ${act ? `<div class="row" style="margin-top:6px">${times.map(t => `<label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;background:var(--field);border-radius:999px;padding:6px 12px;color:var(--ink);font-size:14px"><input type="checkbox" data-give="${esc(m.id)}|${esc(t)}" ${m.given?.[d + '|' + t] ? 'checked' : ''} style="width:20px;min-height:20px">heute ${esc(t)}</label>`).join('')}</div>` : `<small class="muted">${m.start > d ? 'beginnt später' : 'beendet'}</small>`}</div>`;
 }
 function chartSVG(ws) {
@@ -408,7 +420,7 @@ $('pg-akte').addEventListener('click', e => { if (e.target.closest('#allOpen')) 
 let st;
 $('pg-akte').addEventListener('input', e => {
   if (e.target.id === 'lT' && curCase) logDraft[curCase.id] = e.target.value;
-  const f = e.target.dataset.f; if (!f || !curCase) return;
+  const f = e.target.dataset.f; if (!f || !curCase || isLocked(curCase, f)) return;
   set(curCase, f, e.target.value);
   if (f === 'name') { const h = $('pg-akte').querySelector('h2'); if (h) h.textContent = e.target.value || 'ohne Namen'; }
   clearTimeout(st); st = setTimeout(async () => { await saveCase(curCase); await load(); }, 400);
@@ -416,8 +428,8 @@ $('pg-akte').addEventListener('input', e => {
 $('pg-akte').addEventListener('change', async e => {
   const t = e.target, c = curCase; if (!c) return;
   if (t.dataset.f === 'status') { if (t.value !== 'pflege' && !c.outDate) c.outDate = today(); await saveCase(c); await load(); renderCase(c); return; }
-  if (t.name === 'species') { c.species = t.value; await saveCase(c); await load(); renderCase(c); return; }
-  if (t.closest('#chips')) { c.findings = [...$('chips').querySelectorAll('input:checked')].map(x => x.value); syncAmpel(c); await saveCase(c); await load(); refreshAmpel(c); return; }
+  if (t.name === 'species' && !isLocked(c, 'species')) { c.species = t.value; await saveCase(c); await load(); renderCase(c); return; }
+  if (t.closest('#chips')) { c.findings = [...new Set([...(c.locked?.findings || []), ...[...$('chips').querySelectorAll('input:checked')].map(x => x.value)])]; syncAmpel(c); await saveCase(c); await load(); refreshAmpel(c); return; }
   if (t.id === 'ampSel') { const old = c.ampel || ampelAuto(c).k; c.ampel = t.value; const now = c.ampel || ampelAuto(c).k; if (now !== old) { c.log = c.log || []; c.log.push({ id: uid(), d: today(), t: 'Ampel auf ' + (now ? AMPEL[now].n : 'keine Farbe') + ' gesetzt' + (c.ampel ? '' : ' (automatisch)') + '.', created: Date.now() }); } syncAmpel(c); await saveCase(c); await load(); renderCase(c); return; }
   if (t.id === 'ampDays') { c.ampelTage = parseInt(t.value, 10) || ''; await saveCase(c); await load(); refreshAmpel(c); return; }
   if (t.id === 'mPreset') {
@@ -431,7 +443,7 @@ $('pg-akte').addEventListener('change', async e => {
     $('dInfo').hidden = false; $('dInfo').innerHTML = `<b>Symptome:</b> ${esc(d.symptome)}<br><b>Maßnahmen:</b> ${esc(d.massnahmen)}<br><b>Präparate:</b> ${esc((d.meds || []).map(id => medById(id)?.name).filter(Boolean).join(', ') || '–')}`;
     return;
   }
-  if (t.dataset.mdose) { const m = c.meds.find(x => x.id === t.dataset.mdose); if (m) { m.dose = t.value.trim(); await saveCase(c); await load(); t.style.borderColor = m.dose ? '' : 'var(--hot)'; } return; }
+  if (t.dataset.mdose) { const m = c.meds.find(x => x.id === t.dataset.mdose); if (m && !m.lock) { m.dose = t.value.trim(); await saveCase(c); await load(); t.style.borderColor = m.dose ? '' : 'var(--hot)'; } return; }
   if (t.dataset.give) { const [mid, time] = t.dataset.give.split('|'); const m = c.meds.find(x => x.id === mid); if (m) { await toggleGiven(c, m, time, t.checked); await load(); } return; }
 });
 $('pg-akte').addEventListener('click', async e => {
@@ -482,14 +494,14 @@ $('pg-akte').addEventListener('click', async e => {
     c.log = c.log || []; c.log.push({ id: uid(), d: start, t: 'Behandlung begonnen: ' + name + ($('mDose').value ? ' (' + $('mDose').value.trim() + ')' : '') + (end ? ' bis ' + fmtD(end) : ''), created: Date.now() });
     await saveCase(c); await load(); renderCase(c); toast('Medikament eingetragen.'); return;
   }
-  if (t.dataset.dm) { if (!confirmTwice(t)) return; c.meds = c.meds.filter(m => m.id !== t.dataset.dm); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.dataset.dm) { if (c.meds.find(m => m.id === t.dataset.dm)?.lock) return toast('Gesperrt – stammt von der vorherigen Pflegestelle.'); if (!confirmTwice(t)) return; c.meds = c.meds.filter(m => m.id !== t.dataset.dm); await saveCase(c); await load(); renderCase(c); return; }
   if (t.dataset.endm) { const m = c.meds.find(x => x.id === t.dataset.endm); if (m) { m.end = today(); await saveCase(c); await load(); renderCase(c); } return; }
   if (id === 'wAdd') {
     const g = parseFloat(String($('wG').value).replace(',', '.')); if (!(g > 0)) { $('wG').focus(); return; }
     c.weights = c.weights || []; c.weights.push({ id: uid(), d: $('wD').value || today(), t: nowTime(), g: Math.round(g * 10) / 10 });
     await saveCase(c); await load(); renderCase(c); toast(g + ' g eingetragen.'); return;
   }
-  if (t.dataset.dw) { if (!confirmTwice(t)) return; c.weights = c.weights.filter(w => w.id !== t.dataset.dw); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.dataset.dw) { if (c.weights.find(w => w.id === t.dataset.dw)?.lock) return; if (!confirmTwice(t)) return; c.weights = c.weights.filter(w => w.id !== t.dataset.dw); await saveCase(c); await load(); renderCase(c); return; }
   if (t.dataset.attmenu) { const box = t.closest('[data-logatt]'); box.innerHTML = ATTACH; return; }
   if (t.dataset.att) {
     const box = t.closest('[data-logatt]'); let lid = box.dataset.logatt;
@@ -501,22 +513,24 @@ $('pg-akte').addEventListener('click', async e => {
     const text = $('lT').value.trim(), pid = logPending[c.id];
     const hasMedia = pid && (await photosOf(c.id)).some(p => p.logId === pid);
     if (!text && !hasMedia) { $('lT').focus(); return; }
-    c.log = c.log || []; c.log.push({ id: pid || uid(), d: $('lD').value || today(), t: text || (hasMedia ? 'Foto/Video' : ''), created: Date.now() });
+    c.log = c.log || []; c.log.push({ id: pid || uid(), d: $('lD').value || today(), t: text || (hasMedia ? 'Foto/Video' : ''), created: Date.now(), ...(me() ? { by: me() } : {}) });
     delete logPending[c.id]; delete logDraft[c.id];
     await saveCase(c); await load(); renderCase(c); return;
   }
-  if (t.dataset.dl) { if (!confirmTwice(t)) return; c.log = c.log.filter(l => l.id !== t.dataset.dl); await saveCase(c); await load(); renderCase(c); return; }
+  if (t.dataset.dl) { if (c.log.find(l => l.id === t.dataset.dl)?.lock) return; if (!confirmTwice(t)) return; c.log = c.log.filter(l => l.id !== t.dataset.dl); await saveCase(c); await load(); renderCase(c); return; }
   if (id === 'pAdd') { $('photoIn').click(); return; }
   if (id === 'pLib') { $('photoLib').click(); return; }
   if (id === 'vAdd') { $('videoIn').click(); return; }
   if (t.dataset.zoomv) { const p = (await photosOf(c.id)).find(x => x.id === t.dataset.zoomv); if (!p) return; $('zoomImg').hidden = true; const v = $('zoomVid'); v.hidden = false; v.src = blobUrl(p); v.play().catch(() => {}); $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
   if (t.closest('#coverBtn')) { openCoverSheet(c); return; }
   if (t.dataset.cover) { c.cover = t.dataset.cover; await saveCase(c); await load(); renderCase(c); toast('Profilbild geändert.'); return; }
-  if (t.dataset.dp) { if (!confirmTwice(t)) return; await delPhoto(t.dataset.dp); renderCase(c); return; }
+  if (t.dataset.dp) { if ((await photosOf(c.id)).find(p => p.id === t.dataset.dp)?.lock) return; if (!confirmTwice(t)) return; await delPhoto(t.dataset.dp); renderCase(c); return; }
   if (t.dataset.zoom) { $('zoomVid').hidden = true; $('zoomImg').hidden = false; $('zoomImg').src = t.src; $('zoom').hidden = false; try { history.pushState({ pg: 'akte', id: c.id, zoom: 1 }, ''); } catch {} return; }
   if (id === 'exPrint') return exportCase(c, 'print');
   if (id === 'exFile') return exportCase(c, 'file');
+  if (id === 'btnHand') { openHandover(c); return; }
   if (id === 'btnDel') {
+    if (c.locked) return;
     if (!confirmTwice(t, 'Wirklich löschen? Alle Daten und Fotos dieser Taube')) return;
     for (const p of await photosOf(c.id)) await delPhoto(p.id);
     await delCase(c.id); await load(); toast('Akte gelöscht.'); show('akten');
@@ -605,6 +619,99 @@ $('mapOk').addEventListener('click', async () => {
   await saveCase(c); await load(); closeMap(); renderCase(c); toast('Fundort übernommen.');
 });
 
+function custodyHTML(c) {
+  const ch = c.custody || []; if (!ch.length) return '';
+  return `<div class="note" style="margin-top:10px"><b>Pflegestellen dieser Taube</b><br>${ch.map(x => `${esc(x.by || 'unbekannt')} <span class="muted">(${esc(fmtD(x.from))}${x.to ? ' – ' + esc(fmtD(x.to)) : ' – heute'})</span>`).join(' → ')}</div>`;
+}
+function openHandover(c) {
+  const hasV = false;
+  const sh = document.createElement('div'); sh.className = 'sheet'; sh.id = 'handSheet';
+  sh.innerHTML = `<div class="sheetbox" role="dialog" aria-label="Akte übergeben"><h3>Akte ${esc(c.nr)} übergeben</h3>
+    <div class="grid2" style="margin-top:10px"><label>Dein Name / deine Pflegestelle<input id="hMe" value="${esc(me())}" placeholder="steht als Absender in der Akte"></label><label>An wen geht die Taube?<input id="hTo" placeholder="z. B. Pflegestelle Müller"></label></div>
+    <label class="chk2"><input type="checkbox" id="hFinder"> Finder-Kontakt mitgeben (personenbezogene Daten)</label>
+    <label class="chk2" id="hVidL" hidden><input type="checkbox" id="hVid"> Videos mitgeben (<span id="hVidS"></span>)</label>
+    <label class="chk2"><input type="checkbox" id="hStatus" checked> Bei mir auf „Weitergegeben“ setzen</label>
+    <p class="muted">Beim Empfänger ist alles, was jetzt in der Akte steht, gesperrt 🔒. Das Teilen öffnet WhatsApp, Mail usw. – oder die Datei landet in „Downloads“.</p>
+    <div class="row"><button class="acc" id="hGo">📤 Datei erstellen und teilen</button><button id="hCancel">Abbrechen</button></div></div>`;
+  document.body.appendChild(sh);
+  photosOf(c.id).then(ps => { const v = ps.filter(isVid); if (v.length) { $('hVidL').hidden = false; $('hVidS').textContent = v.length + ' · ' + mb(v.reduce((s, p) => s + (p.blob?.size || 0), 0)); } });
+  sh.addEventListener('click', async e => {
+    if (e.target === sh || e.target.id === 'hCancel') return sh.remove();
+    if (e.target.id !== 'hGo') return;
+    const who = $('hMe').value.trim(), to = $('hTo').value.trim();
+    if (!who) { $('hMe').focus(); toast('Bitte deinen Namen oder deine Pflegestelle eintragen.'); return; }
+    if (!settings().person) setSetting('person', who);
+    e.target.disabled = true; e.target.textContent = 'Datei wird erstellt …';
+    try { await handOver(c, who, to, $('hFinder').checked, $('hVid').checked, $('hStatus').checked); sh.remove(); }
+    catch (err) { e.target.disabled = false; e.target.textContent = '📤 Datei erstellen und teilen'; toast('Übergabe hat nicht geklappt.'); }
+  });
+}
+async function handOver(c, who, to, withFinder, withVideos, setStatus) {
+  const day = today(), x = JSON.parse(JSON.stringify(c));
+  /* alles Bisherige sperren */
+  const fields = new Set(x.locked?.fields || []);
+  for (const f of LOCK_FIELDS) { const v = get(x, f); if (v !== '' && v != null && !(f === 'sex' && v === 'unbekannt') && !(f === 'age' && v === 'unbekannt')) fields.add(f); }
+  if (x.foundLat != null) fields.add('foundPlace');
+  x.locked = { fields: [...fields], findings: [...new Set([...(x.locked?.findings || []), ...(x.findings || [])])], by: who, at: day };
+  for (const k of ['log', 'weights', 'meds']) for (const it of x[k] || []) if (!it.lock) it.lock = it.by || who;
+  if (!withFinder) x.finder = { name: '', phone: '', mail: '', note: '' };
+  x.custody = (x.custody || []).slice();
+  if (!x.custody.length) x.custody.push({ by: who, from: x.admitted || day });
+  const lastC = x.custody[x.custody.length - 1]; if (!lastC.to) { lastC.to = day; if (!lastC.by) lastC.by = who; }
+  x.custody.push({ by: to || '', from: day });
+  x.log = (x.log || []).concat([{ id: uid(), d: day, t: 'Akte übergeben von ' + who + (to ? ' an ' + to : '') + '.', created: Date.now(), lock: who }]);
+  x.status = 'pflege'; x.outDate = ''; x.outNote = '';
+  const ps = (await photosOf(c.id)).filter(p => withVideos || !isVid(p));
+  const photos = await Promise.all(ps.map(async p => ({ id: p.id, date: p.date, created: p.created, kind: isVid(p) ? 'video' : undefined, logId: p.logId, lock: p.lock || who, data: await blobToData(p.blob) })));
+  const json = JSON.stringify({ app: 'taubenakte', type: 'akte', version: 1, from: who, to, date: new Date().toISOString(), case: x, photos });
+  const name = ('Taubenakte_' + c.nr + (c.name ? '_' + c.name : '')).replace(/[^\wäöüÄÖÜß.-]+/g, '_') + '.json';
+  const file = new File([json], name, { type: 'application/json' });
+  let shared = false;
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Taubenakte ' + c.nr, text: 'Taubenakte ' + c.nr + (c.name ? ' (' + c.name + ')' : '') + ' – in der Taubenakte-App unter „Daten → Akte empfangen“ laden.' }); shared = true; } } catch (e) { if (e?.name === 'AbortError') throw e; }
+  if (!shared) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); }
+  /* eigene Akte: Übergabe vermerken */
+  c.log = c.log || []; c.log.push({ id: uid(), d: day, t: 'Akte übergeben' + (to ? ' an ' + to : '') + '.', created: Date.now(), by: who });
+  c.custody = x.custody.slice();
+  if (setStatus) { c.status = 'weitergegeben'; c.outDate = day; if (!c.outNote) c.outNote = 'Übergeben' + (to ? ' an ' + to : ''); }
+  await saveCase(c); await load(); renderCase(c);
+  toast(shared ? 'Akte geteilt.' : 'Akte gespeichert (Downloads) – jetzt per WhatsApp oder Mail schicken.');
+}
+async function receiveCase(d) {
+  const x = d.case; if (!x?.id) throw 0;
+  const ex = CASES.find(c => c.id === x.id), mine = me();
+  const custody = (x.custody || []).slice();
+  if (custody.length && !custody[custody.length - 1].by) custody[custody.length - 1].by = mine || 'neue Pflegestelle';
+  let c;
+  if (ex) {
+    /* Akte kommt zurück oder doppelt: Empfangenes gewinnt, eigene neuere Einträge bleiben */
+    c = { ...ex, ...x, custody };
+    for (const k of ['log', 'weights', 'meds']) { const ids = new Set((x[k] || []).map(i => i.id)); c[k] = [...(x[k] || []), ...(ex[k] || []).filter(i => !ids.has(i.id))]; }
+  } else c = { ...x, custody };
+  c.status = 'pflege'; c.outDate = ''; c.outNote = '';
+  c.log = (c.log || []).concat([{ id: uid(), d: today(), t: 'Akte übernommen von ' + (d.from || 'vorheriger Pflegestelle') + '.', created: Date.now(), ...(mine ? { by: mine } : {}) }]);
+  await tx('cases', 'readwrite', s => s.put(c));
+  const have = new Set((await photosOf(c.id)).map(p => p.id)); let np = 0;
+  for (const ph of d.photos || []) {
+    if (have.has(ph.id)) continue;
+    const blob = await (await fetch(ph.data)).blob();
+    await savePhoto({ id: ph.id, caseId: c.id, date: ph.date, created: ph.created, blob, ...(ph.kind ? { kind: ph.kind } : {}), ...(ph.logId ? { logId: ph.logId } : {}), ...(ph.lock ? { lock: ph.lock } : {}) }); np++;
+  }
+  await load();
+  return { c, np, again: !!ex };
+}
+$('fileAkte').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('akteMsg').textContent = 'Akte wird geladen …';
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.app !== 'taubenakte') throw 0;
+    if (d.type !== 'akte') { $('akteMsg').textContent = 'Das ist eine Komplettsicherung – bitte oben bei „Sicherung laden“ öffnen.'; e.target.value = ''; return; }
+    const r = await receiveCase(d);
+    $('akteMsg').textContent = `Akte ${r.c.nr}${r.c.name ? ' (' + r.c.name + ')' : ''} ${r.again ? 'aktualisiert' : 'übernommen'} – ${r.np} Fotos/Videos.`;
+    e.target.value = ''; openCase(r.c.id); toast('Akte übernommen. Alte Einträge sind gesperrt 🔒.');
+  } catch { $('akteMsg').textContent = 'Die Datei ist keine übergebene Taubenakte.'; e.target.value = ''; }
+});
+
 function confirmTwice(b, label = 'Wirklich?') {
   if (b.dataset.sure) return true;
   const old = b.textContent; b.dataset.sure = '1'; b.textContent = label; b.classList.add('danger');
@@ -675,6 +782,7 @@ ${withFinder && (c.finder?.name || c.finder?.phone || c.finder?.mail) ? `<h2>Fin
 ${(c.meds || []).length ? `<h2>Medikamente & Behandlung</h2><table class="tbl"><tr><th>Mittel</th><th>Dosis</th><th>Zeiten</th><th>Zeitraum</th><th>gegeben</th></tr>${c.meds.map(m => `<tr><td>${esc(m.name)}${m.note ? '<br><small>' + esc(m.note) + '</small>' : ''}</td><td>${esc(m.dose)}</td><td>${esc((m.times || []).join(', '))}</td><td>${esc(fmtD(m.start))}${m.end ? ' – ' + esc(fmtD(m.end)) : ' – laufend'}</td><td>${Object.keys(m.given || {}).length}×</td></tr>`).join('')}</table>` : ''}
 ${ws.length ? `<h2>Gewicht</h2>${ws.length > 1 ? chartSVG(ws) : ''}<table class="tbl"><tr><th>Datum</th><th>Gewicht</th></tr>${ws.map(w => `<tr><td>${esc(fmtD(w.d))}</td><td>${esc(w.g)} g</td></tr>`).join('')}</table>` : ''}
 ${(c.log || []).length ? `<h2>Verlauf</h2><table class="tbl">${c.log.slice().sort((a, b) => a.d.localeCompare(b.d) || a.created - b.created).map(l => `<tr><td style="width:22%;white-space:nowrap">${esc(fmtD(l.d))}</td><td>${esc(l.t).replace(/\n/g, '<br>')}${imgs.some(i => i.logId === l.id) ? `<div class="limgs">${imgs.filter(i => i.logId === l.id).map(i => `<img src="${i.src}" alt="">`).join('')}</div>` : ''}${vids.some(v => v.logId === l.id) ? `<br><small>🎥 ${vids.filter(v => v.logId === l.id).length} Video(s) in der App</small>` : ''}</td></tr>`).join('')}</table>` : ''}
+${(c.custody || []).length ? `<h2>Pflegestellen</h2><table>${c.custody.map(x => row(x.by || 'unbekannt', fmtD(x.from) + (x.to ? ' – ' + fmtD(x.to) : ' – heute'))).join('')}</table>` : ''}
 <h2>Ausgang</h2><table>${row('Status', STATUS[c.status])}${row('Datum', fmtD(c.outDate))}${row('Wohin / Bemerkung', c.outNote)}${row('Notizen', c.notes)}</table>
 ${imgs.length ? `<h2>Fotos</h2><div class="imgs">${imgs.map(i => `<figure><img src="${i.src}" alt=""><figcaption>${esc(fmtD(i.d))}</figcaption></figure>`).join('')}</div>` : ''}
 ${vids.length ? `<h2>Videos</h2>${vdat.length ? `<div class="vids">${vdat.map(v => `<figure><video controls playsinline src="${v.src}"></video><figcaption>${esc(fmtD(v.d))}</figcaption></figure>`).join('')}</div><p class="pnote">Videos lassen sich nur in der HTML-Datei abspielen, nicht auf Papier.</p>` : `<p>${vids.length} Video${vids.length > 1 ? 's' : ''} in der App gespeichert (${vids.map(v => esc(fmtD(v.date))).join(', ')}).</p>`}` : ''}
@@ -791,14 +899,15 @@ async function showStorage() {
     $('bkVideosL').hidden = !v.length; $('bkVideosS').textContent = mb(vs);
   } catch {}
 }
-function renderDaten() { showStorage(); $('setOrg').value = settings().org || ''; $('setPrefix').value = settings().prefix || ''; $('ver').textContent = 'Version ' + VERSION; }
+function renderDaten() { showStorage(); $('setPerson').value = settings().person || ''; $('setOrg').value = settings().org || ''; $('setPrefix').value = settings().prefix || ''; $('ver').textContent = 'Version ' + VERSION; }
 $('setOrg').addEventListener('input', e => setSetting('org', e.target.value));
+$('setPerson').addEventListener('input', e => setSetting('person', e.target.value));
 $('setPrefix').addEventListener('input', e => setSetting('prefix', e.target.value));
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); }
 $('btnBackup').addEventListener('click', async () => {
   $('ioMsg').textContent = 'Sicherung wird erstellt …';
   const withV = $('bkVideos').checked, list = (await allPhotos()).filter(p => withV || !isVid(p));
-  const photos = await Promise.all(list.map(async p => ({ id: p.id, caseId: p.caseId, date: p.date, created: p.created, kind: isVid(p) ? 'video' : undefined, logId: p.logId, data: await blobToData(p.blob) })));
+  const photos = await Promise.all(list.map(async p => ({ id: p.id, caseId: p.caseId, date: p.date, created: p.created, kind: isVid(p) ? 'video' : undefined, logId: p.logId, lock: p.lock, data: await blobToData(p.blob) })));
   download('taubenakte-sicherung-' + today() + '.json', JSON.stringify({ app: 'taubenakte', version: 2, datum: new Date().toISOString(), settings: settings(), presets: P, cases: CASES, photos }), 'application/json');
   const nv = photos.filter(p => p.kind === 'video').length;
   $('ioMsg').textContent = CASES.length + ' Akten, ' + (photos.length - nv) + ' Fotos' + (nv ? ' und ' + nv + ' Videos' : '') + ' gesichert (Ordner „Downloads“).';
@@ -808,10 +917,11 @@ $('fileRestore').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const d = JSON.parse(await f.text()); if (d.app !== 'taubenakte') throw 0;
+    if (d.type === 'akte') { const r = await receiveCase(d); $('ioMsg').textContent = 'Übergebene Akte ' + r.c.nr + ' übernommen.'; e.target.value = ''; return; }
     let n = 0, p = 0;
     for (const c of d.cases || []) { const ex = CASES.find(x => x.id === c.id); if (!ex || (c.updated || 0) > (ex.updated || 0)) { await tx('cases', 'readwrite', s => s.put(c)); n++; } }
     const have = new Set((await allPhotos()).map(x => x.id));
-    for (const ph of d.photos || []) if (!have.has(ph.id)) { const blob = await (await fetch(ph.data)).blob(); await savePhoto({ id: ph.id, caseId: ph.caseId, date: ph.date, created: ph.created, blob, ...(ph.kind ? { kind: ph.kind } : {}), ...(ph.logId ? { logId: ph.logId } : {}) }); p++; }
+    for (const ph of d.photos || []) if (!have.has(ph.id)) { const blob = await (await fetch(ph.data)).blob(); await savePhoto({ id: ph.id, caseId: ph.caseId, date: ph.date, created: ph.created, blob, ...(ph.kind ? { kind: ph.kind } : {}), ...(ph.logId ? { logId: ph.logId } : {}), ...(ph.lock ? { lock: ph.lock } : {}) }); p++; }
     if (d.presets) { for (const m of d.presets.meds || []) if (!P.meds.some(x => x.id === m.id)) P.meds.push(m); for (const x of d.presets.diseases || []) if (!P.diseases.some(y => y.id === x.id)) P.diseases.push(x); savePresets(); }
     await load(); $('ioMsg').textContent = n + ' Akten und ' + p + ' Fotos/Videos übernommen.';
   } catch { $('ioMsg').textContent = 'Die Datei ist keine Taubenakte-Sicherung.'; }
